@@ -313,6 +313,7 @@ interface VerseLine {
   idx: number; // line number
   start: number; // byte offset of the line start
   end: number; // byte offset of the line end (before \n)
+  lastChar: number; // byte offset of the line's last character
   width: number; // display width (chars)
   syl: number;
   lastWord: string;
@@ -341,10 +342,10 @@ function letterFor(i: number): string {
   return String.fromCharCode(65 + (i % 26)) + String(Math.floor(i / 26));
 }
 
-function analyze(text: string): Poem[] {
+function analyze(text: string): Poem[] | null {
   const blen = (s: string) => editor.utf8ByteLength(s);
   const rawLines = text.split("\n");
-  if (rawLines.length > MAX_LINES) return [];
+  if (rawLines.length > MAX_LINES) return null;
   const poems: Poem[] = [];
   let cur: Poem | null = null;
   let stanza = 0;
@@ -391,6 +392,7 @@ function analyze(text: string): Poem[] {
       idx,
       start: lineStart,
       end: lineStart + blen(line),
+      lastChar: lineStart + blen(line) - blen([...line].pop() ?? ""),
       width: [...line].length,
       syl,
       lastWord: last[0],
@@ -535,6 +537,20 @@ function syllableColor(p: Poem, l: VerseLine, form: string): RGB {
     const want = [5, 7, 5][p.lines.indexOf(l)];
     return l.syl === want ? OK : OFF;
   }
+  if (form === "form.tanka") {
+    const want = [5, 7, 5, 7, 7][p.lines.indexOf(l)];
+    return l.syl === want ? OK : OFF;
+  }
+  if (form === "form.limerick") {
+    // Long lines 1, 2, 5 (7–10 syllables); short lines 3, 4 (4–7).
+    const i = p.lines.indexOf(l);
+    const [lo, hi] = i === 2 || i === 3 ? [4, 7] : [7, 10];
+    return l.syl >= lo && l.syl <= hi ? DIM : OFF;
+  }
+  if (form.startsWith("form.sonnet") || form === "form.fourteen_pentameter" ||
+    form === "form.heroic_couplets" || form === "form.blank_verse") {
+    return Math.abs(l.syl - 10) >= 2 ? OFF : DIM;
+  }
   if (p.lines.length < 3) return DIM;
   return Math.abs(l.syl - p.modeSyl) >= 2 ? OFF : DIM;
 }
@@ -559,8 +575,14 @@ async function refresh(bufferId: number): Promise<void> {
   const text = await editor.getBufferText(bufferId);
   if (runs.get(bufferId) !== run || !enabled.has(bufferId)) return;
   const poems = analyze(text);
-  lastPoems.set(bufferId, poems);
   clear(bufferId);
+  if (poems === null) {
+    enabled.delete(bufferId);
+    lastPoems.delete(bufferId);
+    editor.setStatus(editor.t("status.too_long", { n: String(MAX_LINES) }));
+    return;
+  }
+  lastPoems.set(bufferId, poems);
   if (poems.length === 0) return;
   const cfg = (editor.getPluginConfig() ?? {}) as { column?: number; headers?: boolean; tint?: boolean; bars?: boolean };
   const labelWidth = 3 + (cfg.bars === false ? 0 : BAR_MAX + 2);
@@ -582,10 +604,12 @@ async function refresh(bufferId: number): Promise<void> {
       const num = String(l.syl).padStart(3, " ") + bar;
       const pad = Math.max(column, l.width + 2 + labelWidth);
       editor.setLineIndicator(bufferId, l.idx, NS, l.letter.slice(0, 1), rc[0], rc[1], rc[2], 50);
-      editor.addVirtualTextStyled(bufferId, `${VT_PREFIX}${l.idx}:1`, l.end, num, {
+      // Anchored after the last character rather than before the newline,
+      // so the final line of a file without a trailing newline gets one too.
+      editor.addVirtualTextStyled(bufferId, `${VT_PREFIX}${l.idx}`, l.lastChar, num, {
         fg: syllableColor(p, l, p.form),
         padToColumn: pad,
-      }, true);
+      }, false);
       if (rhymes && cfg.tint !== false) {
         editor.addOverlay(bufferId, NS, l.lastStart, l.lastEnd, { fg: rc, underline: true });
       }
@@ -642,6 +666,7 @@ registerHandler("scansion_toggle", async () => {
   }
   enabled.add(id);
   await refresh(id);
+  if (!enabled.has(id)) return; // too long; refresh said so
   const poems = lastPoems.get(id) ?? [];
   if (poems.length === 0) editor.setStatus(editor.t("status.no_verse"));
   else editor.setStatus(editor.t("status.on", { n: String(poems.length) }));

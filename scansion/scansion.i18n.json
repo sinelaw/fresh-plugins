@@ -37,6 +37,7 @@
     "form.couplets": "rhyming couplets",
     "form.blank_verse": "blank verse",
     "form.free_verse": "free verse",
-    "form.rhymed_verse": "rhymed verse"
+    "form.rhymed_verse": "rhymed verse",
+    "status.too_long": "Scansion: this buffer has more than %{n} lines — too long to scan as verse"
   }
 }

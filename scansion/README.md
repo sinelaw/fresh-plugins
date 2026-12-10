@@ -21,6 +21,8 @@ vowel and what follows it. Counts are approximate — trust your ear.
 
 ![Sonnet 18 in the margin](screenshots/sonnet.png)
 
+![A notebook of drafts: a haiku, a quatrain with one limping line, a limerick](screenshots/drafts.png)
+
 ## Usage
 
 Scansion turns itself on for files ending in `.poem`, `.poems`, `.verse`,
