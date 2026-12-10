@@ -602,12 +602,12 @@ const lastWasLetter = new Map<number, boolean>();
 const virtualBuffers = new Map<number, boolean>();
 
 function isVirtual(bufferId: number): boolean {
-  let v = virtualBuffers.get(bufferId);
-  if (v === undefined) {
-    v = !!editor.getBufferInfo(bufferId)?.is_virtual;
-    virtualBuffers.set(bufferId, v);
-  }
-  return v;
+  const known = virtualBuffers.get(bufferId);
+  if (known !== undefined) return known;
+  const info = editor.getBufferInfo(bufferId);
+  if (!info) return false; // not in the snapshot yet: ask again next keystroke
+  virtualBuffers.set(bufferId, info.is_virtual);
+  return info.is_virtual;
 }
 
 function onInsert(d: { buffer_id: number; text: string }): void {
