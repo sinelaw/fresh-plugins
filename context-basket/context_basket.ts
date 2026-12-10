@@ -400,7 +400,7 @@ const STATUS_COLOR: Record<ItemStatus, [number, number, number]> = {
   ok: C_OK, moved: C_MOVED, changed: C_WARN, missing: C_BAD,
 };
 
-const PANEL_RATIO = 0.54;
+const PANEL_RATIO = 0.5;
 
 /** Columns available in the panel: its split's width once it exists. */
 function panelWidth(): number {
@@ -435,7 +435,7 @@ function buildPanelEntries(resolved: ResolvedItem[]): TextPropertyEntry[] {
 
   const gaugeW = Math.max(10, W - 28);
   const filled = eighthBar(Math.min(frac, 1), gaugeW);
-  const pct = Math.round(frac * 100);
+  const pct = frac > 9.99 ? ">999" : String(Math.round(frac * 100));
   entries.push({
     text: "",
     segments: [
@@ -456,7 +456,7 @@ function buildPanelEntries(resolved: ResolvedItem[]): TextPropertyEntry[] {
   entries.push({
     text: "",
     segments: brief
-      ? [{ text: " " + editor.t("panel.brief") + " ", style: { fg: C_DIM } }, { text: clip(brief.replace(/\n/g, " "), W - 9), style: { fg: C_NOTE, italic: true } }]
+      ? [{ text: " " + editor.t("panel.brief") + " ", style: { fg: C_DIM } }, { text: clip(brief.replace(/\n/g, " "), W - 3 - editor.stringWidth(editor.t("panel.brief"))), style: { fg: C_NOTE, italic: true } }]
       : [{ text: " " + editor.t("panel.no_brief"), style: { fg: C_DIM, italic: true } }],
     properties: { action: "brief" },
   });
@@ -466,7 +466,7 @@ function buildPanelEntries(resolved: ResolvedItem[]): TextPropertyEntry[] {
   if (resolved.length === 0) {
     entries.push({ text: "\n" });
     entries.push({ text: " " + editor.t("panel.empty1") + "\n", style: { fg: C_DIM } });
-    entries.push({ text: " " + editor.t("panel.empty2") + "\n", style: { fg: C_DIM } });
+    entries.push({ text: " " + clip(editor.t("panel.empty2"), W - 2) + "\n", style: { fg: C_DIM } });
     entries.push({ text: "\n" });
   }
 
@@ -500,7 +500,7 @@ function buildPanelEntries(resolved: ResolvedItem[]): TextPropertyEntry[] {
         text: "",
         segments: [
           { text: "      " + editor.t("panel.why") + " ", style: { fg: C_DIM } },
-          { text: clip(r.item.note.trim(), W - 12), style: { fg: C_NOTE, italic: true } },
+          { text: clip(r.item.note.trim(), W - 8 - editor.stringWidth(editor.t("panel.why"))), style: { fg: C_NOTE, italic: true } },
           { text: "\n" },
         ],
         properties: props,
@@ -631,6 +631,25 @@ async function focusItemRow(id: string): Promise<void> {
   }
 }
 
+/** Open a file in a pane other than the basket panel, so the panel stays. */
+function openBesidePanel(path: string, line: number): void {
+  const other = panelIsOpen()
+    ? editor.listSplits().find((s) => s.splitId !== panelSplitId)
+    : undefined;
+  if (other) {
+    const splitId = other.splitId;
+    editor.openFileInSplit(splitId, path, line, 1);
+    editor.focusSplit(splitId);
+    // Show the pin with some context above it, not on the bottom row.
+    editor.delay(30).then(() => {
+      const bufferId = editor.findBufferByPath(path);
+      if (bufferId > 0) editor.scrollToLineCenter(splitId, bufferId, Math.max(0, line - 1));
+    });
+  } else {
+    editor.openFile(path, line, 1);
+  }
+}
+
 // ── Commands ────────────────────────────────────────────────────────────
 
 function activeFileBuffer(): { id: number; path: string } | null {
@@ -651,19 +670,23 @@ async function addFile(): Promise<void> {
     editor.setStatus(editor.t("status.no_file"));
     return;
   }
-  if (basket.items.some((it) => it.path === buf.path && it.kind === "file")) {
-    editor.setStatus(editor.t("status.already", { what: relPath(buf.path) }));
+  await addFilePath(buf.path);
+}
+
+async function addFilePath(path: string): Promise<void> {
+  if (basket.items.some((it) => it.path === path && it.kind === "file")) {
+    editor.setStatus(editor.t("status.already", { what: relPath(path) }));
     return;
   }
-  const note = await askNote(relPath(buf.path));
+  const note = await askNote(relPath(path));
   if (note === null) {
     editor.setStatus(editor.t("status.cancelled"));
     return;
   }
-  basket.items.push({ id: newId(), path: buf.path, kind: "file", startLine: 1, endLine: 1, anchor: "", note: note.trim() });
+  basket.items.push({ id: newId(), path, kind: "file", startLine: 1, endLine: 1, anchor: "", note: note.trim() });
   save();
   await refresh();
-  reportAdded(relPath(buf.path));
+  reportAdded(relPath(path));
 }
 
 function reportAdded(what: string): void {
@@ -745,7 +768,7 @@ async function exportBundle(): Promise<void> {
     editor.setStatus(editor.t("status.write_failed", { path }));
     return;
   }
-  editor.openFile(path);
+  openBesidePanel(path, 1);
   editor.setStatus(editor.t("status.exported", { path: relPath(path), tokens: fmtTokens(estimateTokens(text)) }));
 }
 
@@ -816,15 +839,7 @@ async function panelOpenItem(): Promise<void> {
     editor.setStatus(editor.t("status.missing", { path: relPath(item.path) }));
     return;
   }
-  const line = item.kind === "range" ? item.startLine : 1;
-  const splits = editor.listSplits();
-  const other = splits.find((s) => s.splitId !== panelSplitId);
-  if (other) {
-    editor.openFileInSplit(other.splitId, item.path, line, 1);
-    editor.focusSplit(other.splitId);
-  } else {
-    editor.openFile(item.path, line, 1);
-  }
+  openBesidePanel(item.path, item.kind === "range" ? item.startLine : 1);
 }
 
 async function panelDrop(): Promise<void> {
@@ -893,10 +908,10 @@ async function togglePanel(): Promise<void> {
 
 // ── Wiring ──────────────────────────────────────────────────────────────
 
-function safe(fn: () => Promise<void> | void): () => Promise<void> {
-  return async () => {
+function safe<A extends unknown[]>(fn: (...args: A) => Promise<void> | void): (...args: A) => Promise<void> {
+  return async (...args: A) => {
     try {
-      await fn();
+      await fn(...args);
     } catch (e) {
       editor.error("context-basket: " + String(e));
       editor.setStatus(editor.t("status.error", { error: String(e) }));
@@ -916,6 +931,14 @@ registerHandler("context_basket_budget", safe(setBudget));
 registerHandler("context_basket_clear", safe(clearBasket));
 registerHandler("context_basket_remove_here", safe(removePinHere));
 
+registerHandler("context_basket_explorer_add", safe(async (target: FileExplorerMenuTarget | TabMenuTarget) => {
+  const path = target && target.path ? target.path.value : null;
+  if (!path) {
+    editor.setStatus(editor.t("status.no_file"));
+    return;
+  }
+  await addFilePath(path);
+}));
 registerHandler("context_basket_panel_open", safe(panelOpenItem));
 registerHandler("context_basket_panel_drop", safe(panelDrop));
 registerHandler("context_basket_panel_note", safe(panelNote));
@@ -953,6 +976,17 @@ editor.registerCommand("%cmd.brief", "%cmd.brief_desc", "context_basket_brief");
 editor.registerCommand("%cmd.budget", "%cmd.budget_desc", "context_basket_budget");
 editor.registerCommand("%cmd.remove_here", "%cmd.remove_here_desc", "context_basket_remove_here");
 editor.registerCommand("%cmd.clear", "%cmd.clear_desc", "context_basket_clear");
+
+editor.addFileExplorerMenuItem({
+  label: editor.t("menu.add"),
+  scope: "file",
+  handler: "context_basket_explorer_add",
+});
+editor.addTabMenuItem({
+  label: editor.t("menu.add"),
+  scope: "fileTab",
+  handler: "context_basket_explorer_add",
+});
 
 // Keep markers and the panel current as buffers open, change and save.
 let refreshQueued = false;
