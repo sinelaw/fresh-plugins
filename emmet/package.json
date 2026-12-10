@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/sinelaw/fresh/main/crates/fresh-editor/plugins/schemas/package.schema.json",
   "name": "emmet",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Emmet abbreviation expansion for HTML, CSS, JSX, and more",
   "type": "bundle",
   "author": "Fresh Editor Team",
