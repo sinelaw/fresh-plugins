@@ -147,12 +147,32 @@ function clip(s: string, w: number): string {
 }
 
 function fenceNumber(f: Fence): number {
-  return store.fences.indexOf(f) + 1;
+  return store.fences.findIndex((x) => x.id === f.id) + 1;
+}
+
+/** Width for header/footer rules: the narrowest pane showing the buffer,
+ * minus its gutter, so the rules never wrap. */
+function ruleWidth(bufferId: number, lineCount: number): number {
+  const gutter = String(Math.max(1, lineCount)).length + 5;
+  let w = 0;
+  for (const sp of editor.listSplits()) {
+    if (sp.bufferId === bufferId && sp.width > 0) w = w === 0 ? sp.width : Math.min(w, sp.width);
+  }
+  if (w === 0) w = 100;
+  return Math.max(24, Math.min(110, w - gutter - 2));
 }
 
 function lineLabel(r: Resolved): string {
   if (r.end <= r.start) return `L${r.start + 1} (gone)`;
   return r.end - r.start === 1 ? `L${r.start + 1}` : `L${r.start + 1}–${r.end}`;
+}
+
+/** Width of the panel pane. */
+function panelWidth(): number {
+  for (const sp of editor.listSplits()) {
+    if (sp.splitId === panelSplitId && sp.width > 0) return Math.max(30, sp.width - 1);
+  }
+  return 48;
 }
 
 // ── Persistence ─────────────────────────────────────────────────────────
@@ -190,7 +210,7 @@ function save(): boolean {
   if (json === savedJson) return true;
   if (store.fences.length === 0 && !editor.fileExists(storePath())) return true;
   savedJson = json;
-  if (!editor.writeFile(storePath(), json)) {
+  if (!editor.replaceFile(storePath(), json)) {
     editor.setStatus(editor.t("status.write_failed", { path: storePath() }));
     return false;
   }
@@ -307,6 +327,12 @@ function resolveIn(fence: Fence, lines: string[] | null, unsaved: boolean): Reso
     const keep = diffLines(fl, region, start).filter((o) => o.kind === "same").length;
     if (keep === 0) end = start;
   }
+  // An end that did not survive is a guess: drop guessed blank lines at that
+  // edge, which are the gap before the next block, not the agent's change.
+  const inFence = new Set(fl);
+  const gap = (l: string) => l.trim() === "" && !inFence.has(l);
+  if (b < 0) while (end > start && gap(lines[end - 1])) end--;
+  if (a < 0) while (start < end && gap(lines[start])) start++;
   const diff = diffLines(fl, lines.slice(start, end), start);
   const added = diff.filter((o) => o.kind === "add").length;
   const removed = diff.filter((o) => o.kind === "del").length;
@@ -409,10 +435,7 @@ function headerText(r: Resolved): string {
 
 function changeSummary(r: Resolved): string {
   if (r.end <= r.start) return editor.t("change.deleted", { lines: String(r.removed) });
-  const parts: string[] = [];
-  if (r.added > 0) parts.push(editor.t("change.added", { n: String(r.added) }));
-  if (r.removed > 0) parts.push(editor.t("change.removed", { n: String(r.removed) }));
-  return parts.join(", ");
+  return editor.t("change.summary", { added: String(r.added), removed: String(r.removed) });
 }
 
 async function decorateBuffer(bufferId: number): Promise<void> {
@@ -447,7 +470,7 @@ async function decorateBuffer(bufferId: number): Promise<void> {
   decorated.add(bufferId);
   const resolved: Resolved[] = [];
   const markers: ScrollbarMarker[] = [];
-  const W = 76;
+  const W = ruleWidth(bufferId, lines.length);
   for (const f of fences) {
     let r = resolveIn(f, lines, unsaved);
     if (r.status === "editing") {
@@ -643,7 +666,7 @@ function panelIsOpen(): boolean {
 }
 
 function buildPanel(resolved: Resolved[]): TextPropertyEntry[] {
-  const W = 58;
+  const W = panelWidth();
   const entries: TextPropertyEntry[] = [];
   const bad = resolved.filter((r) => r.status === "breached").length;
   entries.push({ text: " " + editor.t("panel.title") + "  ", style: { fg: C_FENCE, bold: true } });
@@ -723,7 +746,7 @@ async function openPanel(): Promise<void> {
     mode: PANEL_MODE,
     readOnly: true,
     entries: buildPanel(resolved),
-    ratio: 0.62,
+    ratio: 0.55,
     direction: "vertical",
     panelId: PANEL_ID,
     showLineNumbers: false,
@@ -733,6 +756,8 @@ async function openPanel(): Promise<void> {
   });
   panelBufferId = res.bufferId;
   panelSplitId = res.splitId ?? null;
+  editor.setVirtualBufferContent(panelBufferId, buildPanel(resolved));
+  await decorateAll();
 }
 
 function closePanel(): void {
@@ -740,6 +765,7 @@ function closePanel(): void {
   if (panelSplitId !== null) editor.closeSplit(panelSplitId);
   panelBufferId = null;
   panelSplitId = null;
+  queueCheck();
 }
 
 function fenceAtPanelCursor(): Fence | null {
@@ -1073,7 +1099,7 @@ async function writeAgents(): Promise<void> {
     editor.setStatus(editor.t("status.agents_buffer", { path: relPath(path), n: String(resolved.length) }));
     return;
   }
-  if (!editor.writeFile(path, next)) {
+  if (!(editor.fileExists(path) ? editor.replaceFile(path, next) : editor.writeFile(path, next))) {
     editor.setStatus(editor.t("status.write_failed", { path }));
     return;
   }
@@ -1175,10 +1201,14 @@ registerHandler("fences_on_disk", () => {
 registerHandler("fences_on_path", (d: { path: string; kind: string }) => {
   if (!d || !d.path) return;
   if (d.path === storePath()) {
+    // Ignore our own writes; reload when someone else (git, a teammate's
+    // pull, a hand edit) changed the file.
+    const raw = editor.fileExists(d.path) ? editor.readFile(d.path) : null;
+    if (raw === savedJson) return;
     const before = JSON.stringify(store.fences);
     load();
+    savedJson = raw ?? "";
     if (JSON.stringify(store.fences) !== before) {
-      savedJson = "";
       syncWatches();
       queueCheck();
     }
@@ -1202,6 +1232,10 @@ editor.on("after_file_save", "fences_on_disk");
 editor.on("after_file_revert", "fences_on_disk");
 editor.on("path_changed", "fences_on_path");
 editor.on("buffer_closed", "fences_on_closed");
+registerHandler("fences_on_resize", () => {
+  if (store.fences.length > 0) queueCheck();
+});
+editor.on("resize", "fences_on_resize");
 
 load();
 savedJson = JSON.stringify({ version: 1, fences: store.fences }, null, 2) + "\n";
