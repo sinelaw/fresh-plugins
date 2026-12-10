@@ -11,6 +11,8 @@ flags **drones**: runs of three or more sentences that all have about the same
 length. The **Rhythm Sheet** draws the whole piece as one bar per sentence, so
 you can see where it gallops and where it plods.
 
+![Sentences coloured by length, with a score under each paragraph](screenshots/rhythm.png)
+
 It only measures. Cadence never suggests, rewrites or generates a word — what
 you do with the music is up to you. Everything runs locally and offline.
 
@@ -24,6 +26,20 @@ you do with the music is up to you. Everything runs locally and offline.
 | `Cadence: Next Drone` | Jump to the next monotonous run (wraps around) |
 
 Bind any of them in your keybindings if you use them often.
+
+![The Rhythm Sheet beside the manuscript](screenshots/rhythm-sheet.png)
+
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| `auto_enable` | `false` | Turn Cadence on automatically for prose files (`.md`, `.markdown`, `.txt`, `.fountain`, `.org`, `.rst`, `.adoc`) |
+
+Set it under *Settings → Plugin Settings → cadence*, or in `config.json`:
+
+```json
+{ "plugins": { "cadence": { "settings": { "auto_enable": true } } } }
+```
 
 ## Length buckets
 
@@ -45,5 +61,11 @@ paragraph differ in length by no more than a quarter of the longest one
 Paragraphs are separated by blank lines. Markdown headings, fenced code, front
 matter, tables, rules, HTML and images are skipped; list items and block quotes
 count, each list item on its own. Common abbreviations (`Dr.`, `Mrs.`, `e.g.`,
-single initials) don't end a sentence. Updates live as you type. Files over 1 MB
-are skipped.
+single initials) don't end a sentence. Updates live as you type; in files over
+64 KB only the paragraphs around the screen are decorated, and unchanged
+paragraphs are not re-measured, so a whole novel in one file stays responsive.
+Files over 1 MB are skipped.
+
+The tints sit on the xterm-256 colour cube so they keep their hue on terminals
+without truecolor, and text on them is drawn light so it stays readable on
+light themes too.

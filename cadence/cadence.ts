@@ -53,13 +53,17 @@ const FG: [number, number, number][] = [
   [192, 146, 242], // long     — violet
   [238, 124, 118], // sweeping — coral
 ];
+// Tints sit on the xterm-256 colour cube, so they keep their hue on
+// terminals without truecolor (dark muted tints all collapse to grey there).
 const BG: [number, number, number][] = [
-  [72, 60, 22],
-  [30, 64, 42],
-  [28, 50, 78],
-  [58, 40, 84],
-  [84, 36, 36],
+  [95, 95, 0],
+  [0, 95, 0],
+  [0, 0, 135],
+  [95, 0, 95],
+  [95, 0, 0],
 ];
+// Text on the tints is always light, so it stays readable on light themes.
+const TINT_FG: [number, number, number] = [238, 238, 238];
 const DIM: [number, number, number] = [128, 128, 140];
 const DRONE_FG: [number, number, number] = [250, 170, 70];
 const SPARK = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
@@ -88,7 +92,7 @@ function bucketName(b: Bucket): string {
   return editor.t("bucket." + b);
 }
 
-/** UTF-8 byte offset of every char index (length n+1). */
+/** UTF-8 byte offset of every char index of `text` (length n+1). */
 function byteOffsets(text: string): Uint32Array {
   const out = new Uint32Array(text.length + 1);
   let b = 0;
@@ -106,6 +110,13 @@ function byteOffsets(text: string): Uint32Array {
   }
   out[text.length] = b;
   return out;
+}
+
+const NON_ASCII = /[^\x00-\x7f]/;
+
+function utf8len(s: string): number {
+  if (!NON_ASCII.test(s)) return s.length;
+  return byteOffsets(s)[s.length];
 }
 
 const WORD_RE = /[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu;
@@ -136,27 +147,44 @@ function proseIndent(line: string): number {
   return m ? m[0].length : 0;
 }
 
-/** Split one paragraph (char range [a, b) of text) into sentences. */
-function splitSentences(text: string, a: number, b: number, bytes: Uint32Array): Sentence[] {
-  const out: Sentence[] = [];
+/** A sentence inside one paragraph, offsets in bytes from its start. */
+interface RelSentence {
+  rs: number;
+  re: number;
+  words: number;
+  preview: string;
+}
+
+// Paragraph text -> its sentences. Typing changes one paragraph at a time,
+// so on a long manuscript almost every paragraph comes from here.
+let cache = new Map<string, RelSentence[]>();
+let nextCache = new Map<string, RelSentence[]>();
+
+function isSpace(c: string): boolean {
+  return c === " " || c === "\n" || c === "\t" || c === "\r" || c === "\u00a0";
+}
+
+/** Split one paragraph into sentences. */
+function splitSentences(text: string): RelSentence[] {
+  const hit = cache.get(text) ?? nextCache.get(text);
+  if (hit) {
+    nextCache.set(text, hit);
+    return hit;
+  }
+  const bytes = NON_ASCII.test(text) ? byteOffsets(text) : null;
+  const at = (i: number) => (bytes ? bytes[i] : i);
+  const a = 0;
+  const b = text.length;
+  const out: RelSentence[] = [];
   let s = a;
   const push = (from: number, to: number) => {
-    // trim whitespace
-    while (from < to && /\s/.test(text[from])) from++;
-    while (to > from && /\s/.test(text[to - 1])) to--;
+    while (from < to && isSpace(text[from])) from++;
+    while (to > from && isSpace(text[to - 1])) to--;
     if (to <= from) return;
     const chunk = text.slice(from, to);
     const words = countWords(chunk);
     if (words === 0) return;
-    const preview = chunk.replace(/\s+/g, " ");
-    out.push({
-      start: bytes[from],
-      end: bytes[to],
-      words,
-      bucket: bucketOf(words),
-      drone: false,
-      preview,
-    });
+    out.push({ rs: at(from), re: at(to), words, preview: chunk.replace(/\s+/g, " ") });
   };
   let i = a;
   while (i < b) {
@@ -167,8 +195,7 @@ function splitSentences(text: string, a: number, b: number, bytes: Uint32Array):
       while (j < b && /[.!?…]/.test(text[j])) j++;
       // closing quotes / brackets belong to the sentence
       while (j < b && /["'”’)\]»*_]/.test(text[j])) j++;
-      const atEnd = j >= b;
-      if (atEnd || /\s/.test(text[j])) {
+      if (j >= b || isSpace(text[j])) {
         let isAbbrev = false;
         if (ch === "." && j === i + 1) {
           // "Dr. Watson", "e.g. this", single initials like "J. R."
@@ -176,10 +203,6 @@ function splitSentences(text: string, a: number, b: number, bytes: Uint32Array):
           while (k >= a && /[\p{L}.]/u.test(text[k])) k--;
           const word = text.slice(k + 1, i).replace(/\./g, "").toLowerCase();
           if (ABBREV.has(word) || (word.length === 1 && /\p{Lu}/u.test(text[i - 1]))) isAbbrev = true;
-          // next word starting lowercase → probably not a sentence end
-          let n = j;
-          while (n < b && /\s/.test(text[n])) n++;
-          if (n < b && /\p{Ll}/u.test(text[n]) && ABBREV.has(word)) isAbbrev = true;
         }
         if (!isAbbrev) {
           push(s, j);
@@ -189,10 +212,10 @@ function splitSentences(text: string, a: number, b: number, bytes: Uint32Array):
       i = j;
       continue;
     }
-    // An em-dash at the end of a line, a colon, etc. do not end sentences.
     i++;
   }
   push(s, b);
+  nextCache.set(text, out);
   return out;
 }
 
@@ -224,27 +247,36 @@ function markDrones(sentences: Sentence[]): number {
 }
 
 function analyze(text: string): Analysis {
-  const bytes = byteOffsets(text);
   const paragraphs: Paragraph[] = [];
   let inFence = false;
   let inFront = false;
   let pStart = -1; // char index
-  let pLastLine = -1;
+  let pStartByte = 0;
+  let pLastLineByte = 0;
   let pEnd = -1;
+  let pEndByte = 0;
   let pLine = 0;
   let line = 0;
   let pos = 0;
+  let posByte = 0;
 
   const flush = () => {
     if (pStart < 0) return;
-    const sentences = splitSentences(text, pStart, pEnd, bytes);
-    if (sentences.length > 0) {
+    const rel = splitSentences(text.slice(pStart, pEnd));
+    if (rel.length > 0) {
       paragraphs.push({
-        start: bytes[pStart],
-        lastLineStart: bytes[pLastLine],
-        end: bytes[pEnd],
+        start: pStartByte,
+        lastLineStart: pLastLineByte,
+        end: pEndByte,
         line: pLine,
-        sentences,
+        sentences: rel.map((r) => ({
+          start: pStartByte + r.rs,
+          end: pStartByte + r.re,
+          words: r.words,
+          bucket: bucketOf(r.words),
+          drone: false,
+          preview: r.preview,
+        })),
       });
     }
     pStart = -1;
@@ -254,13 +286,14 @@ function analyze(text: string): Analysis {
     let nl = text.indexOf("\n", pos);
     if (nl < 0) nl = text.length;
     const raw = text.slice(pos, nl);
-    const l = raw.replace(/\r$/, "");
+    const rawBytes = utf8len(raw);
+    const l = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     const t = l.trim();
 
     if (line === 0 && t === "---") inFront = true;
     else if (inFront) {
       if (t === "---" || t === "...") inFront = false;
-    } else if (/^(```|~~~)/.test(t)) {
+    } else if (t.startsWith("```") || t.startsWith("~~~")) {
       flush();
       inFence = !inFence;
     } else if (inFence) {
@@ -273,17 +306,23 @@ function analyze(text: string): Analysis {
       if (isItem) flush(); // each list item is its own paragraph
       if (pStart < 0) {
         pStart = pos + indent;
+        pStartByte = posByte + utf8len(l.slice(0, indent));
         pLine = line;
       }
-      pLastLine = pos;
+      pLastLineByte = posByte;
       pEnd = pos + l.length;
+      pEndByte = posByte + (l.length === raw.length ? rawBytes : rawBytes - 1);
     }
     if (inFront || inFence) flush();
     if (nl >= text.length) break;
     pos = nl + 1;
+    posByte += rawBytes + 1;
     line++;
   }
   flush();
+  // Keep only the paragraphs seen this pass.
+  cache = nextCache;
+  nextCache = new Map();
 
   const sentences: Sentence[] = [];
   let words = 0;
@@ -307,7 +346,16 @@ interface State {
   view: View;
   analysis: Analysis | null;
   dirty: boolean;
+  top: number; // first visible byte, from viewport_changed
+  lo: number; // painted byte window
+  hi: number;
+  length: number;
 }
+
+// Long files are only decorated around what is on screen.
+const PAINT_ALL_BELOW = 64 * 1024;
+const PAINT_BEFORE = 4 * 1024;
+const PAINT_AFTER = 24 * 1024;
 
 const states = new Map<number, State>();
 let settleTimer: number | null = null;
@@ -317,8 +365,15 @@ let panelSource: number | null = null;
 
 function eligible(bufferId: number): boolean {
   const info = editor.getBufferInfo(bufferId);
-  if (!info || info.is_virtual) return false;
-  return info.length <= MAX_BYTES;
+  if (!info || info.is_virtual) {
+    editor.setStatus(editor.t("status.not_prose"));
+    return false;
+  }
+  if (info.length > MAX_BYTES) {
+    editor.setStatus(editor.t("status.too_big"));
+    return false;
+  }
+  return true;
 }
 
 async function refresh(bufferId: number): Promise<void> {
@@ -336,6 +391,7 @@ async function refresh(bufferId: number): Promise<void> {
     return;
   }
   const text = await editor.getBufferText(bufferId);
+  st.length = info.length;
   st.analysis = analyze(text);
   st.dirty = false;
   paint(bufferId);
@@ -384,16 +440,27 @@ function paint(bufferId: number): void {
   clear(bufferId);
   if (!st || !st.analysis) return;
   const a = st.analysis;
+  let lo = 0;
+  let hi = Number.MAX_SAFE_INTEGER;
+  if (st.length > PAINT_ALL_BELOW) {
+    lo = Math.max(0, st.top - PAINT_BEFORE);
+    hi = st.top + PAINT_AFTER;
+  }
+  st.lo = lo;
+  st.hi = hi;
+  const paras = a.paragraphs.filter((p) => p.end >= lo && p.start <= hi);
   if (st.view === "full" || st.view === "color") {
-    for (const s of a.sentences) {
+    for (const p of paras)
+    for (const s of p.sentences) {
       editor.addOverlay(bufferId, NS_COLOR, s.start, s.end, {
         bg: BG[s.bucket],
+        fg: TINT_FG,
         underline: s.drone,
       });
     }
   }
   if (st.view === "full" || st.view === "score") {
-    for (const p of a.paragraphs) {
+    for (const p of paras) {
       const segs = scoreLine(p);
       const text = segs.map((x) => x.text).join("");
       const textOverlays: Record<string, unknown>[] = [];
@@ -414,7 +481,9 @@ function schedule(bufferId: number): void {
   const st = states.get(bufferId);
   if (!st) return;
   st.dirty = true;
-  if (settleTimer === null) settleTimer = editor.setTimeout(SETTLE_MS, "cadence_settle");
+  // Longer pause before re-reading a long manuscript.
+  const delay = st.length > PAINT_ALL_BELOW ? SETTLE_MS * 3 : SETTLE_MS;
+  if (settleTimer === null) settleTimer = editor.setTimeout(delay, "cadence_settle");
 }
 
 registerHandler("cadence_settle", async () => {
@@ -426,6 +495,14 @@ editor.on("after_insert", (d) => schedule(d.buffer_id));
 editor.on("after_delete", (d) => schedule(d.buffer_id));
 editor.on("buffer_modified", (d) => schedule(d.buffer_id));
 editor.on("after_file_revert", (d) => schedule(d.buffer_id));
+editor.on("viewport_changed", (d) => {
+  const st = states.get(d.buffer_id);
+  if (!st || st.length <= PAINT_ALL_BELOW) return;
+  st.top = d.top_byte;
+  const needBefore = st.lo > 0 && d.top_byte < st.lo + 1024;
+  const needAfter = d.top_byte + 8 * 1024 > st.hi;
+  if (needBefore || needAfter) paint(d.buffer_id);
+});
 editor.on("buffer_activated", (d) => {
   if (panelBufferId !== null && d.buffer_id !== panelBufferId && states.has(d.buffer_id)) {
     panelSource = d.buffer_id;
@@ -488,16 +565,18 @@ function sheetEntries(bufferId: number): TextPropertyEntry[] {
   const ws = a.sentences.map((s) => s.words);
   const v = variety(ws);
 
-  // Legend
-  const legend: StyledSegment[] = [{ text: " " }];
-  for (let b = 0; b < 5; b++) {
-    const lo = b === 0 ? 1 : LIMITS[b - 1] + 1;
-    const range = b === 4 ? `${lo}+` : `${lo}–${LIMITS[b]}`;
-    legend.push({ text: "██", style: { fg: FG[b] } });
-    legend.push({ text: ` ${bucketName(b as Bucket)} ${range}   `, style: { fg: DIM } });
+  // Legend, two rows so it fits a half-width panel
+  for (const row of [[0, 1, 2], [3, 4]]) {
+    const legend: StyledSegment[] = [{ text: "  " }];
+    for (const b of row) {
+      const lo = b === 0 ? 1 : LIMITS[b - 1] + 1;
+      const range = b === 4 ? `${lo}+` : `${lo}–${LIMITS[b]}`;
+      legend.push({ text: "██", style: { fg: FG[b] } });
+      legend.push({ text: ` ${bucketName(b as Bucket)} ${range}`.padEnd(18, " "), style: { fg: DIM } });
+    }
+    legend.push({ text: "\n" });
+    out.push({ text: "", segments: legend });
   }
-  legend.push({ text: "\n" });
-  out.push({ text: "", segments: legend });
 
   const stats: [string, string][] = [
     [editor.t("sheet.sentences"), String(a.sentences.length)],
@@ -522,7 +601,7 @@ function sheetEntries(bufferId: number): TextPropertyEntry[] {
   const counts = [0, 0, 0, 0, 0];
   for (const s of a.sentences) counts[s.bucket]++;
   const dist: StyledSegment[] = [{ text: ("   " + editor.t("sheet.mix")).padEnd(15, " "), style: { fg: DIM } }];
-  const W = 40;
+  const W = 30;
   for (let b = 0; b < 5; b++) {
     const n = Math.round((counts[b] / a.sentences.length) * W);
     if (n > 0) dist.push({ text: "█".repeat(n), style: { fg: FG[b] } });
@@ -532,7 +611,7 @@ function sheetEntries(bufferId: number): TextPropertyEntry[] {
 
   // One bar per sentence
   const maxW = Math.max(...ws);
-  const BAR = 36;
+  const BAR = 18;
   const scale = maxW > BAR ? BAR / maxW : 1;
   a.paragraphs.forEach((p, pi) => {
     out.push({
@@ -577,13 +656,12 @@ function closePanel(): void {
 }
 
 async function enable(bufferId: number, view: View = "full"): Promise<State | null> {
-  if (!eligible(bufferId)) {
-    editor.setStatus(editor.t("status.not_prose"));
-    return null;
-  }
+  if (!eligible(bufferId)) return null;
   let st = states.get(bufferId);
   if (!st) {
-    st = { view, analysis: null, dirty: true };
+    const vp = editor.getViewport();
+    const top = vp && bufferId === editor.getActiveBufferId() ? vp.topByte : 0;
+    st = { view, analysis: null, dirty: true, top, lo: 0, hi: 0, length: 0 };
     states.set(bufferId, st);
   }
   await refresh(bufferId);
@@ -647,7 +725,7 @@ registerHandler("cadence_toggle", async () => {
   const st = await enable(bufferId);
   if (!st || !st.analysis) return;
   if (st.analysis.sentences.length === 0) editor.setStatus(editor.t("status.on_empty"));
-  else editor.setStatus(editor.t("status.on") + " — " + summary(st.analysis));
+  else editor.setStatus(editor.t("status.on") + " · " + summary(st.analysis));
 });
 
 registerHandler("cadence_cycle", async () => {
@@ -667,24 +745,30 @@ registerHandler("cadence_next_drone", async () => {
   const bufferId = editor.getActiveBufferId();
   const st = states.get(bufferId) ?? (await enable(bufferId));
   if (!st || !st.analysis) return;
-  const starts: Sentence[] = [];
+  const starts: { s: Sentence; count: number; words: number }[] = [];
   for (const p of st.analysis.paragraphs) {
-    p.sentences.forEach((s, i) => {
-      if (s.drone && (i === 0 || !p.sentences[i - 1].drone)) starts.push(s);
-    });
+    const ss = p.sentences;
+    for (let i = 0; i < ss.length; i++) {
+      if (!ss[i].drone || (i > 0 && ss[i - 1].drone)) continue;
+      let j = i;
+      while (j < ss.length && ss[j].drone) j++;
+      const run = ss.slice(i, j).map((x) => x.words);
+      starts.push({ s: ss[i], count: j - i, words: Math.round(mean(run)) });
+    }
   }
   if (starts.length === 0) {
     editor.setStatus(editor.t("status.no_drones"));
     return;
   }
   const cur = editor.getCursorPosition();
-  const idx = starts.findIndex((s) => s.start > cur);
+  const idx = starts.findIndex((r) => r.s.start > cur);
   const next = idx >= 0 ? starts[idx] : starts[0];
-  editor.setBufferCursor(bufferId, next.start);
+  editor.setBufferCursor(bufferId, next.s.start);
   editor.setStatus(
     editor.t("status.drone_at", {
       i: String((idx >= 0 ? idx : 0) + 1),
       n: String(starts.length),
+      count: String(next.count),
       words: String(next.words),
     }),
   );
@@ -706,5 +790,25 @@ editor.defineMode(
   false,
   true,
 );
+
+// ─── Settings ───────────────────────────────────────────────────────────────
+
+editor.defineConfigBoolean("auto_enable", {
+  default: false,
+  description: "Turn Cadence on automatically for prose files (.md, .markdown, .txt, .fountain, .org, .rst, .adoc).",
+});
+
+const PROSE_EXT = /\.(md|markdown|mdx|txt|text|fountain|org|rst|adoc)$/i;
+
+function autoEnable(bufferId: number, path: string): void {
+  const cfg = (editor.getPluginConfig() ?? {}) as { auto_enable?: boolean };
+  if (cfg.auto_enable !== true || !PROSE_EXT.test(path) || states.has(bufferId)) return;
+  void enable(bufferId);
+}
+
+editor.on("after_file_open", (d) => autoEnable(d.buffer_id, d.path));
+for (const b of editor.listBuffers()) {
+  if (!b.is_virtual && b.path) autoEnable(b.id, b.path);
+}
 
 editor.debug("Cadence plugin loaded");
