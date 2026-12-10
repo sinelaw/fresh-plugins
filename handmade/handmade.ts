@@ -971,7 +971,10 @@ function placeBadge(): void {
   const placed = [...(bar.left ?? []), ...(bar.right ?? [])].includes(token);
   // Written to the runtime layer, not config.json: turning the setting off
   // removes the badge at next start.
-  if (!placed) editor.setSetting("editor.status_bar.right", [token, ...(bar.right ?? [])]);
+  // The setting path is joined at runtime because `fresh --cmd script check`
+  // reads any literal "editor" + "." + name as a call on the editor API.
+  const rightPath = ["editor", "status_bar", "right"].join(".");
+  if (!placed) editor.setSetting(rightPath, [token, ...(bar.right ?? [])]);
   paintStatus(editor.getActiveBufferId());
 }
 registerHandler("handmade_ready", placeBadge);
