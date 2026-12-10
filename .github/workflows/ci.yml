@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, so a new Fresh release that breaks a package shows up here even
+  # when nothing in this repository changed.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      fresh_version:
+        description: "Fresh release tag to test against (default: latest release)"
+        required: false
+        default: ""
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fresh-release:
+    name: Resolve Fresh release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.fresh_version }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            tag="$REQUESTED"
+          else
+            tag="$(gh api repos/sinelaw/fresh/releases/latest --jq .tag_name)"
+          fi
+          echo "Testing against Fresh $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  static:
+    name: Lint manifests, schemas and grammars
+    needs: fresh-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python dependencies
+        run: pip install jsonschema pyyaml
+      - name: Fetch Fresh's schemas (${{ needs.fresh-release.outputs.tag }})
+        env:
+          TAG: ${{ needs.fresh-release.outputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/schemas"
+          for s in package theme; do
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/schemas/$s.schema.json" \
+              "https://raw.githubusercontent.com/sinelaw/fresh/$TAG/crates/fresh-editor/plugins/schemas/$s.schema.json"
+          done
+      - name: Check
+        run: python3 .github/ci/ci.py static --schemas "$RUNNER_TEMP/schemas"
+
+  install:
+    name: Install, API-check and type-check packages
+    needs: fresh-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Download Fresh ${{ needs.fresh-release.outputs.tag }}
+        env:
+          TAG: ${{ needs.fresh-release.outputs.tag }}
+        run: |
+          asset=fresh-editor-x86_64-unknown-linux-musl.tar.xz
+          base="https://github.com/sinelaw/fresh/releases/download/$TAG"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -O "$base/$asset"
+          curl -fsSL --retry 3 -O "$base/$asset.sha256"
+          sha256sum -c "$asset.sha256"
+          tar xf "$asset"
+          echo "$RUNNER_TEMP/fresh-editor-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+          echo "SANDBOX=$RUNNER_TEMP/fresh-ci" >> "$GITHUB_ENV"
+      - run: fresh --version
+      - name: Install each package through Fresh's package manager
+        run: python3 .github/ci/ci.py install --home "$SANDBOX"
+      - name: Check plugins against the editor API (fresh --cmd script check)
+        if: ${{ !cancelled() }}
+        run: python3 .github/ci/ci.py api-check --home "$SANDBOX"
+      - name: Type-check plugins against fresh.d.ts (tsc)
+        if: ${{ !cancelled() }}
+        run: |
+          npm install --silent --no-save --prefix "$RUNNER_TEMP/ts" typescript@5
+          python3 .github/ci/ci.py typecheck --home "$SANDBOX" --tsc "$RUNNER_TEMP/ts/node_modules/.bin/tsc"
+      - name: Upload editor logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fresh-logs
+          path: |
+            ${{ env.SANDBOX }}/state/**/*.log
+            ${{ env.SANDBOX }}/*.json
+          if-no-files-found: ignore
