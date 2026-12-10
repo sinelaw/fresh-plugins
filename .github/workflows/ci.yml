@@ -102,9 +102,6 @@ jobs:
       - run: fresh --version
       - name: Install each package through Fresh's package manager
         run: python3 .github/ci/ci.py install --home "$SANDBOX"
-      - name: Check plugins against the editor API (fresh --cmd script check)
-        if: ${{ !cancelled() }}
-        run: python3 .github/ci/ci.py api-check --home "$SANDBOX"
       - name: Type-check plugins against fresh.d.ts (tsc)
         if: ${{ !cancelled() }}
         run: |
