@@ -89,16 +89,22 @@ function main() {
   const current = existsSync(target) ? readFileSync(target, "utf8") : "";
   const after = proposed(tool, input, current);
   if (after === null) return 0; // the tool itself will reject a non-matching edit
-  const broken = fences.filter((f) => current.includes(f.text) && !after.includes(f.text));
+  const count = (text, needle) => text.split(needle).length - 1;
+  // Broken = an intact copy of the fenced text would disappear. Counting
+  // copies also catches an edit to one of two identical blocks.
+  const broken = fences.filter((f) => f.text !== "" && count(after, f.text) < count(current, f.text));
   if (broken.length === 0) return 0;
   const lines = broken.map((f) => {
-    const where = f.start === f.end ? `line ${f.start}` : `lines ${f.start}-${f.end}`;
+    // Report where the fenced text is now; the stored lines may be stale.
+    const start = current.slice(0, current.indexOf(f.text)).split("\n").length;
+    const end = start + f.text.split("\n").length - 1;
+    const where = start === end ? `line ${start}` : `lines ${start}-${end}`;
     return `  - ${rel} ${where}${f.reason ? `: ${f.reason}` : ""}`;
   });
   process.stderr.write(
     `Blocked by a fence. A human has marked this code as off-limits to agents:\n${lines.join("\n")}\n` +
       `Do not change, move or delete fenced code. Make your change outside the fence, ` +
-      `or stop and ask the user. (Fences are listed in ${relative(process.cwd(), storePath) || ".fences.json"}.)\n`,
+      `or stop and ask the user. (Fences are listed in ${relative(payload.cwd || process.cwd(), storePath) || ".fences.json"}.)\n`,
   );
   return 2;
 }

@@ -339,6 +339,18 @@ function resolveIn(fence: Fence, lines: string[] | null, unsaved: boolean): Reso
   return { ...base, status: unsaved ? "editing" : "breached", start, end, diff, added, removed };
 }
 
+/** Fences the human changed in the editor this session. Their saved edits
+ * are the owner's, not a breach: they stay amber until re-sealed or undone. */
+const humanEdited = new Set<string>();
+
+function classify(r: Resolved): Resolved {
+  const id = r.fence.id;
+  if (r.status === "editing") humanEdited.add(id);
+  else if (r.status === "intact" || r.status === "moved") humanEdited.delete(id);
+  else if (r.status === "breached" && humanEdited.has(id)) return { ...r, status: "editing" };
+  return r;
+}
+
 /** Current text of a file: the open buffer when there is one, else disk. */
 async function linesOf(file: string): Promise<{ lines: string[] | null; bufferId: number; unsaved: boolean }> {
   const path = absPath(file);
@@ -356,14 +368,6 @@ async function linesOf(file: string): Promise<{ lines: string[] | null; bufferId
   return { lines: text === null ? null : splitLines(text), bufferId, unsaved: false };
 }
 
-/** Is the fence's text intact on disk (ignoring unsaved buffer edits)? */
-function diskLines(file: string): string[] | null {
-  const path = absPath(file);
-  if (!editor.fileExists(path)) return null;
-  const text = editor.readFile(path);
-  return text === null ? null : splitLines(text);
-}
-
 async function resolveAll(): Promise<Resolved[]> {
   const cache = new Map<string, { lines: string[] | null; unsaved: boolean }>();
   const out: Resolved[] = [];
@@ -374,13 +378,7 @@ async function resolveAll(): Promise<Resolved[]> {
       entry = { lines: r.lines, unsaved: r.unsaved };
       cache.set(f.file, entry);
     }
-    let res = resolveIn(f, entry.lines, entry.unsaved);
-    // A fence edited only in an unsaved buffer may still be breached on disk.
-    if (res.status === "editing") {
-      const disk = resolveIn(f, diskLines(f.file), false);
-      if (disk.status === "breached") res = { ...res, status: "breached" };
-    }
-    out.push(res);
+    out.push(classify(resolveIn(f, entry.lines, entry.unsaved)));
   }
   followMoves(out);
   return out;
@@ -472,16 +470,12 @@ async function decorateBuffer(bufferId: number): Promise<void> {
   const markers: ScrollbarMarker[] = [];
   const W = ruleWidth(bufferId, lines.length);
   for (const f of fences) {
-    let r = resolveIn(f, lines, unsaved);
-    if (r.status === "editing") {
-      const disk = resolveIn(f, diskLines(f.file), false);
-      if (disk.status === "breached") r = { ...r, status: "breached" };
-    }
+    const r = classify(resolveIn(f, lines, unsaved));
     resolved.push(r);
     const bad = r.status === "breached";
     const editing = r.status === "editing";
     const color: RGB = bad ? C_BAD : editing ? C_EDIT : C_FENCE;
-    const glyph = bad ? "✖" : editing ? "✎" : "⛨";
+    const glyph = bad ? "✖" : editing ? "✎" : "╫";
     const empty = r.end <= r.start;
 
     // Header above the first line, footer below the last.
@@ -655,7 +649,7 @@ async function syncWatches(): Promise<void> {
 // ── Panel ───────────────────────────────────────────────────────────────
 
 const STATUS_GLYPH: Record<Status, string> = {
-  intact: "⛨", moved: "↕", breached: "✖", editing: "✎", missing: "?",
+  intact: "╫", moved: "↕", breached: "✖", editing: "✎", missing: "?",
 };
 const STATUS_COLOR: Record<Status, RGB> = {
   intact: C_OK, moved: C_MOVED, breached: C_BAD, editing: C_EDIT, missing: C_BAD,
@@ -746,7 +740,7 @@ async function openPanel(): Promise<void> {
     mode: PANEL_MODE,
     readOnly: true,
     entries: buildPanel(resolved),
-    ratio: 0.55,
+    ratio: 0.6,
     direction: "vertical",
     panelId: PANEL_ID,
     showLineNumbers: false,
@@ -942,6 +936,7 @@ async function resealFence(): Promise<void> {
   f.end = r.end;
   f.sealed = today();
   lastStatus.set(f.id, "intact");
+  humanEdited.delete(f.id);
   save();
   await decorateAll();
   await refreshPanel();
@@ -1198,6 +1193,22 @@ registerHandler("fences_on_modified", (d: { buffer_id: number }) => {
 registerHandler("fences_on_disk", () => {
   if (store.fences.length > 0) queueCheck();
 });
+// A save comes from the human at the keyboard; agents write to disk behind
+// the editor's back (seen as a revert or a path change). So a fence that a
+// save breaks is the owner's edit, not a breach.
+registerHandler("fences_on_save", async (d: { path: string; buffer_id: number }) => {
+  if (!d || !d.path || store.fences.length === 0) return;
+  const file = relPath(d.path);
+  const mine = store.fences.filter((f) => f.file === file);
+  if (mine.length > 0) {
+    const lines = splitLines(await editor.getBufferText(d.buffer_id));
+    for (const f of mine) {
+      const st = resolveIn(f, lines, false).status;
+      if (st === "breached") humanEdited.add(f.id);
+    }
+  }
+  queueCheck();
+});
 registerHandler("fences_on_path", (d: { path: string; kind: string }) => {
   if (!d || !d.path) return;
   if (d.path === storePath()) {
@@ -1228,7 +1239,7 @@ registerHandler("fences_on_closed", (d: { buffer_id: number }) => {
 editor.on("buffer_activated", "fences_on_activated");
 editor.on("after_file_open", "fences_on_activated");
 editor.on("buffer_modified", "fences_on_modified");
-editor.on("after_file_save", "fences_on_disk");
+editor.on("after_file_save", "fences_on_save");
 editor.on("after_file_revert", "fences_on_disk");
 editor.on("path_changed", "fences_on_path");
 editor.on("buffer_closed", "fences_on_closed");
