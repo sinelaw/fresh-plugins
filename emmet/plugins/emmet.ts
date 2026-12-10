@@ -97,16 +97,30 @@ async function isInsideStyleTag(): Promise<boolean> {
 }
 
 /**
- * Expand abbreviation using external emmet-expand.js script
+ * Where the Emmet library is installed: emmet's own folder in the editor's
+ * data directory. The plugin's install folder is not used for it: it is
+ * replaced on every update, which would drop the library.
+ */
+function libraryDir(): string {
+  return editor.pathJoin(editor.getDataDir(), "emmet");
+}
+
+/**
+ * The expansion, run by Node in `libraryDir()` so `require` finds the
+ * library there. Arguments: the abbreviation, then "html" or "css".
+ */
+const EXPAND_SCRIPT = `
+const [abbr, type] = process.argv.slice(1);
+const { expand } = require("@emmetio/expand-abbreviation");
+process.stdout.write(expand(abbr, { type }));
+`;
+
+/**
+ * Expand an abbreviation with the Emmet library, in Node
  */
 async function expandUsingCLI(abbr: string, type: 'html' | 'css'): Promise<string | null> {
-  // Get the directory where this plugin is located
-  // Note: __pluginDir__ is provided by the plugin runtime
-  const pluginDir = editor.getPluginDir();
-  const scriptPath = editor.pathJoin(pluginDir, "emmet-expand.js");
-
   try {
-    const result = await editor.spawnProcess("node", [scriptPath, abbr, type], pluginDir);
+    const result = await editor.spawnProcess("node", ["-e", EXPAND_SCRIPT, abbr, type], libraryDir());
 
     if (result.exit_code === 0) {
       return result.stdout.trim();
@@ -339,12 +353,16 @@ async function checkDependencies(showPopup = true): Promise<boolean> {
       return false;
     }
 
-    // Check if @emmetio/expand-abbreviation is installed locally in plugin dir
-    const pluginDir = editor.getPluginDir();
+    // Check that @emmetio/expand-abbreviation is installed in libraryDir()
+    if (!editor.fileExists(libraryDir())) {
+      if (showPopup) showInstallPopup("Emmet library not found");
+      dependenciesOk = false;
+      return false;
+    }
     const npmCheck = await editor.spawnProcess(
       "node",
       ["-e", "require('@emmetio/expand-abbreviation')"],
-      pluginDir
+      libraryDir()
     );
 
     if (npmCheck.exit_code !== 0) {
@@ -371,7 +389,7 @@ function showInstallPopup(reason: string): void {
   editor.showActionPopup({
     id: "emmet-install-help",
     title: "Emmet Dependencies Missing",
-    message: `${reason}. The Emmet plugin requires Node.js and @emmetio/expand-abbreviation to expand abbreviations. The package will be installed in the plugin directory.`,
+    message: `${reason}. The Emmet plugin requires Node.js and @emmetio/expand-abbreviation to expand abbreviations. It will be installed in ${libraryDir()}.`,
     actions: [
       { id: "auto_install", label: "Install now" },
       { id: "dismiss", label: "Dismiss (ESC)" },
@@ -389,9 +407,9 @@ registerHandler("emmet_on_install_action", function (data: any): void {
 
   switch (data.action_id) {
     case "auto_install":
-      const pluginDir = editor.getPluginDir();
+      editor.createDir(libraryDir());
       editor.setStatus("Installing @emmetio/expand-abbreviation...");
-      editor.spawnProcess("npm", ["install", "@emmetio/expand-abbreviation"], pluginDir).then(async (result) => {
+      editor.spawnProcess("npm", ["install", "@emmetio/expand-abbreviation"], libraryDir()).then(async (result) => {
         if (result.exit_code === 0) {
           // Reset dependency check and verify installation
           dependenciesChecked = false;
