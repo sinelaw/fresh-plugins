@@ -171,28 +171,28 @@ editor.registerCommand(
   "%cmd.enable",
   "%cmd.enable_desc",
   "todoHighlighterEnable",
-  "normal"
+  null
 );
 
 editor.registerCommand(
   "%cmd.disable",
   "%cmd.disable_desc",
   "todoHighlighterDisable",
-  "normal"
+  null
 );
 
 editor.registerCommand(
   "%cmd.toggle",
   "%cmd.toggle_desc",
   "todoHighlighterToggle",
-  "normal"
+  null
 );
 
 editor.registerCommand(
   "%cmd.show_keywords",
   "%cmd.show_keywords_desc",
   "todoHighlighterShowKeywords",
-  "normal"
+  null
 );
 
 // Initialization

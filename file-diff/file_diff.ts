@@ -141,6 +141,7 @@ function renderHeader(view: DiffView): void {
   const spec: WidgetSpec = {
     kind: "row",
     wrap: false,
+    justifyEnd: false,
     children: [
       headerButton(sideLabel(view, view.left.path), "left"),
       headerButton(sideLabel(view, view.right.path), "right"),

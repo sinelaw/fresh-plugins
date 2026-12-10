@@ -3,9 +3,10 @@
 /**
  * CSV/TSV Spreadsheet Plugin for Fresh Editor
  *
- * Uses view_transform_request hook to render CSV files as spreadsheets
- * without loading the entire file into memory. Only the visible viewport
- * is processed and transformed.
+ * Lines a CSV/TSV file's columns up in place: on the lines the editor
+ * shows, each delimiter is drawn as padding and a `│` rule (a conceal).
+ * The text itself is unchanged and edits as usual, and only the lines on
+ * screen are processed, so a large file is never read whole.
  */
 
 const editor = getEditor();
@@ -16,15 +17,15 @@ const csvBuffers = new Set<number>();
 // Config per buffer
 interface CsvConfig {
   delimiter: string;
+  /** Each column's width, in terminal columns. */
   columnWidths: number[];
-  numColumns: number;
 }
 const bufferConfigs = new Map<number, CsvConfig>();
 
 // Constants
 const MIN_COL_WIDTH = 6;
 const MAX_COL_WIDTH = 24;
-const ROW_NUM_WIDTH = 5;
+const CONCEAL_NAMESPACE = "csv-columns";
 
 /**
  * Check if a file path is a CSV/TSV file
@@ -56,212 +57,99 @@ function detectDelimiter(content: string): string {
 }
 
 /**
- * Parse a CSV line into fields
+ * The indices in `line` of the delimiters that separate fields: those
+ * outside double quotes. (An escaped quote, `""`, toggles twice.)
  */
-function parseCsvLine(line: string, delimiter: string): string[] {
-  const fields: string[] = [];
-  let current = "";
+function delimiterIndices(line: string, delimiter: string): number[] {
+  const indices: number[] = [];
   let inQuotes = false;
-
   for (let i = 0; i < line.length; i++) {
     const char = line[i];
-    if (inQuotes) {
-      if (char === '"' && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else if (char === '"') {
-        inQuotes = false;
-      } else {
-        current += char;
-      }
-    } else {
-      if (char === '"') inQuotes = true;
-      else if (char === delimiter) {
-        fields.push(current);
-        current = "";
-      } else {
-        current += char;
-      }
-    }
+    if (char === '"') inQuotes = !inQuotes;
+    else if (!inQuotes && char === delimiter) indices.push(i);
   }
-  fields.push(current);
-  return fields;
+  return indices;
+}
+
+/** A line's text without its line ending. */
+function lineText(content: string): string {
+  return content.replace(/\r?\n$/, "");
 }
 
 /**
- * Sample column widths from buffer content
+ * Sample column widths from the start of the buffer: each column as wide
+ * as its widest field there (as shown, quotes included), within
+ * MIN_COL_WIDTH..MAX_COL_WIDTH.
  */
 async function sampleColumnWidths(bufferId: number): Promise<CsvConfig> {
   const info = editor.getBufferInfo(bufferId);
-  const sampleBytes = Math.min(info?.length || 0, 10000);
+  const length = info?.length || 0;
+  const sampleBytes = Math.min(length, 10000);
   const content = await editor.getBufferText(bufferId, 0, sampleBytes) || "";
 
   const delimiter = detectDelimiter(content);
-  const lines = content.split("\n").slice(0, 50);
+  const lines = content.split("\n");
+  // A sample that stops mid-file ends in part of a line.
+  if (sampleBytes < length) lines.pop();
 
-  let maxCols = 0;
-  const parsedLines: string[][] = [];
-
-  for (const line of lines) {
+  const widths: number[] = [];
+  for (const raw of lines.slice(0, 50)) {
+    const line = lineText(raw);
     if (line.trim() === "") continue;
-    const fields = parseCsvLine(line, delimiter);
-    parsedLines.push(fields);
-    maxCols = Math.max(maxCols, fields.length);
+    let fieldStart = 0;
+    const ends = [...delimiterIndices(line, delimiter), line.length];
+    ends.forEach((end, col) => {
+      const width = Math.min(editor.stringWidth(line.slice(fieldStart, end)), MAX_COL_WIDTH);
+      widths[col] = Math.max(widths[col] ?? MIN_COL_WIDTH, width);
+      fieldStart = end + 1;
+    });
   }
 
-  const widths: number[] = new Array(maxCols).fill(MIN_COL_WIDTH);
-  for (const fields of parsedLines) {
-    for (let col = 0; col < fields.length; col++) {
-      widths[col] = Math.max(widths[col], Math.min(fields[col].length + 1, MAX_COL_WIDTH));
-    }
-  }
-
-  return { delimiter, columnWidths: widths, numColumns: maxCols };
+  return { delimiter, columnWidths: widths };
 }
 
 /**
- * Extract text from tokens (TypeScript format)
+ * Draw one line's delimiters as padding and a rule, replacing what was
+ * drawn for it before. A field wider than its column pushes the rest of
+ * its row right rather than being cut: hiding part of it would hide text
+ * that is still there to edit.
  */
-function extractText(tokens: ViewTokenWire[]): string {
-  let text = "";
-  for (const token of tokens) {
-    const kind = token.kind;
-    if (kind === "Newline") text += "\n";
-    else if (kind === "Space") text += " ";
-    else if (typeof kind === "object" && "Text" in kind) text += kind.Text;
-  }
-  return text;
-}
-
-/**
- * Pad text to width, truncating with ellipsis if needed
- */
-function pad(text: string, width: number): string {
-  if (text.length >= width) return text.slice(0, width - 1) + "…";
-  return text + " ".repeat(width - text.length);
-}
-
-/**
- * Create a Rust-compatible token
- * Rust expects: {kind: "text"|"newline"|"space"|"break", text: "...", sourceOffset: N}
- */
-function makeToken(kind: "text" | "newline" | "space" | "break", text: string, sourceOffset: number | null): Record<string, unknown> {
-  return { kind, text, sourceOffset };
-}
-
-/**
- * Estimate line number at byte offset (approximate for large files)
- */
-async function estimateLineNumber(bufferId: number, byteOffset: number): Promise<number> {
-  if (byteOffset === 0) return 1;
-
-  // Read text up to offset and count newlines
-  // For large files, limit to first 100KB for performance
-  const readLimit = Math.min(byteOffset, 100000);
-  const text = await editor.getBufferText(bufferId, 0, readLimit);
-  if (!text) return 1;
-
-  let lineNum = 1;
-  for (let i = 0; i < text.length && i < byteOffset; i++) {
-    if (text[i] === '\n') lineNum++;
-  }
-  return lineNum;
-}
-
-// Cache for line numbers to avoid re-reading on every transform
-const lineNumberCache = new Map<string, number>();
-
-/**
- * Transform CSV tokens into spreadsheet display
- */
-function transformCsvTokens(
-  tokens: ViewTokenWire[],
+function alignLine(
+  bufferId: number,
   config: CsvConfig,
-  viewportStart: number,
-  startLineNum: number
-): Record<string, unknown>[] {
-  const text = extractText(tokens);
-  const lines = text.split("\n");
-  const output: Record<string, unknown>[] = [];
-
-  let offset = viewportStart;
-  let lineNum = startLineNum;
-
-  for (const line of lines) {
-    // Skip final empty line
-    if (line === "" && lines.indexOf(line) === lines.length - 1) break;
-
-    const fields = parseCsvLine(line, config.delimiter);
-
-    // Row number
-    const rowNumStr = lineNum.toString().padStart(ROW_NUM_WIDTH - 1) + "│";
-    output.push(makeToken("text", rowNumStr, offset));
-
-    // Fields
-    for (let col = 0; col < config.numColumns; col++) {
-      const value = fields[col] ?? "";
-      const width = config.columnWidths[col] || 10;
-      output.push(makeToken("text", pad(value, width), offset));
-
-      if (col < config.numColumns - 1) {
-        output.push(makeToken("text", "│", null));
-      }
-    }
-
-    output.push(makeToken("newline", "", offset + line.length));
-    offset += line.length + 1;
-    lineNum++;
-  }
-
-  return output;
+  byteStart: number,
+  byteEnd: number,
+  content: string,
+): void {
+  editor.clearConcealsInRangeForNamespace(bufferId, CONCEAL_NAMESPACE, byteStart, byteEnd);
+  const line = lineText(content);
+  let fieldStart = 0;
+  delimiterIndices(line, config.delimiter).forEach((at, col) => {
+    const width = config.columnWidths[col] ?? MIN_COL_WIDTH;
+    const shown = editor.stringWidth(line.slice(fieldStart, at));
+    const offset = byteStart + editor.utf8ByteLength(line.slice(0, at));
+    const delimiterBytes = editor.utf8ByteLength(config.delimiter);
+    editor.addConceal(
+      bufferId,
+      CONCEAL_NAMESPACE,
+      offset,
+      offset + delimiterBytes,
+      " ".repeat(Math.max(0, width - shown)) + " │ ",
+      null,
+    );
+    fieldStart = at + 1;
+  });
 }
 
 /**
- * Handle view transform request
+ * Align the lines the editor is about to show
  */
-registerHandler("onCsvViewTransform", async function(data: {
-  buffer_id: number;
-  split_id: number;
-  viewport_start: number;
-  viewport_end: number;
-  tokens: ViewTokenWire[];
-}): Promise<void> {
-  // Only transform if CSV view is enabled for this buffer
-  if (!csvBuffers.has(data.buffer_id)) return;
-
+editor.on("lines_changed", (data) => {
   const config = bufferConfigs.get(data.buffer_id);
   if (!config) return;
-
-  // Get starting line number (use cache for performance)
-  const cacheKey = `${data.buffer_id}:${data.viewport_start}`;
-  let startLine = lineNumberCache.get(cacheKey);
-  if (startLine === undefined) {
-    startLine = await estimateLineNumber(data.buffer_id, data.viewport_start);
-    lineNumberCache.set(cacheKey, startLine);
-    // Limit cache size
-    if (lineNumberCache.size > 100) {
-      const firstKey = lineNumberCache.keys().next().value;
-      if (firstKey) lineNumberCache.delete(firstKey);
-    }
+  for (const line of data.lines) {
+    alignLine(data.buffer_id, config, line.byte_start, line.byte_end, line.content);
   }
-
-  // Transform to spreadsheet format
-  const transformed = transformCsvTokens(data.tokens, config, data.viewport_start, startLine);
-
-  // Calculate total width
-  let totalWidth = ROW_NUM_WIDTH;
-  for (const w of config.columnWidths) {
-    totalWidth += w + 1;
-  }
-
-  editor.submitViewTransform(
-    data.buffer_id,
-    data.split_id,
-    data.viewport_start,
-    data.viewport_end,
-    transformed as unknown as ViewTokenWire[],
-    { composeWidth: totalWidth + 10, columnGuides: null }
-  );
 });
 
 /**
@@ -274,10 +162,10 @@ async function enableCsvView(bufferId: number): Promise<void> {
   bufferConfigs.set(bufferId, config);
   csvBuffers.add(bufferId);
 
-  editor.setLineNumbers(bufferId, false);
+  // Sends the lines on screen to lines_changed again.
   editor.refreshLines(bufferId);
 
-  editor.setStatus(`Spreadsheet: ${config.numColumns} columns`);
+  editor.setStatus(`Spreadsheet: ${config.columnWidths.length} columns`);
 }
 
 /**
@@ -289,8 +177,7 @@ function disableCsvView(bufferId: number): void {
   csvBuffers.delete(bufferId);
   bufferConfigs.delete(bufferId);
 
-  editor.setLineNumbers(bufferId, true);
-  editor.clearViewTransform(bufferId, null);
+  editor.clearConcealNamespace(bufferId, CONCEAL_NAMESPACE);
   editor.refreshLines(bufferId);
 
   editor.setStatus("Text view");
@@ -327,7 +214,6 @@ registerHandler("onCsvBufferClosed", function(data: { buffer_id: number }): void
 });
 
 // Register
-editor.on("view_transform_request", "onCsvViewTransform");
 editor.on("buffer_closed", "onCsvBufferClosed");
 
 editor.registerCommand("%cmd.toggle", "%cmd.toggle_desc", "csv_toggle", null);

@@ -1,7 +1,7 @@
 {
-  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "$schema": "https://raw.githubusercontent.com/sinelaw/fresh/main/crates/fresh-editor/plugins/schemas/package.schema.json",
   "name": "spellcheck",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Spell checking with hunspell/aspell, real-time highlighting, and correction suggestions",
   "type": "plugin",
   "author": "Fresh Editor Team",

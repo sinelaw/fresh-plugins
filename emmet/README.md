@@ -16,7 +16,7 @@ Emmet abbreviation expansion for HTML, CSS, JSX, and more - dramatically speed u
 
 This plugin requires Node.js to be installed on your system.
 
-The Emmet expansion library will be automatically installed in the plugin directory when you first use the plugin.
+On first use, the plugin offers to install the Emmet expansion library (`@emmetio/expand-abbreviation`, with npm) into its own folder in Fresh's data directory (`~/.local/share/fresh/emmet` on Linux). It stays there across updates of the plugin.
 
 ### Via Package Manager
 
