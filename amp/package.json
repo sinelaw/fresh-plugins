@@ -1,5 +1,5 @@
 {
-  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "$schema": "https://raw.githubusercontent.com/sinelaw/fresh/main/crates/fresh-editor/plugins/schemas/package.schema.json",
   "name": "amp",
   "version": "0.1.0",
   "description": "Amp AI coding agent integration for Fresh Editor",

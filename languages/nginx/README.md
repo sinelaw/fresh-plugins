@@ -1,6 +1,6 @@
 # Nginx language pack
 
-Syntax highlighting for `.nginx` files in Fresh. No editor rebuild is required.
+Syntax highlighting for Nginx configuration files in Fresh. No editor rebuild is required.
 
 Directives, contexts, variables, strings, regular expressions, addresses, values, and comments.
 
@@ -16,14 +16,19 @@ Select **Nginx** with **Set Language** to use the grammar in an open buffer.
 
 ## File detection
 
-The package registers `.nginx` files through `fresh.grammar.extensions`.
+The package claims `.nginx` files through `fresh.grammar.extensions`, and
+conventional Nginx paths through `fresh.grammar.filenames`:
 
-The package does not claim the generic `.conf` extension.
-Use the configuration below for conventional Nginx paths.
+- `nginx.conf` and `*.nginx.conf`
+- `.conf` files under an `nginx` directory, such as `/etc/nginx/conf.d/default.conf`
+- the files in `nginx/sites-available` and `nginx/sites-enabled`
 
-Merge these entries into the `languages` object in your Fresh configuration.
-Preserve any existing entries and settings.
-Use `.fresh/config.json` for settings that apply to one project.
+The package does not claim the generic `.conf` extension anywhere else.
+
+Fresh versions before grammar `filenames` support ignore that list.
+On those versions, merge these entries into the `languages` object in your
+Fresh configuration, preserving any existing entries and settings
+(use `.fresh/config.json` for settings that apply to one project):
 
 ```json
 {

@@ -689,7 +689,7 @@ globalThis.calculator_open = async function (): Promise<void> {
   for (const ch of "abcdefghijklmnopqrstuvwxyz") {
     modeBindings.push([ch, `calc_letter_${ch}`]);
   }
-  editor.defineMode("calculator", "special", modeBindings, true);
+  editor.defineMode("calculator", modeBindings, true);
 
   const cmds = [
     ["calc_digit_0", "0"], ["calc_digit_1", "1"], ["calc_digit_2", "2"],
