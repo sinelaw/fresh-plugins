@@ -7,8 +7,10 @@ and listens:
   C…), coloured by rhyme group, so `ABAB CDCD` is visible at a glance.
   Rhyming end-words are tinted and underlined in the same colour.
 - **Syllable counts and beat bars** in a right-hand margin, so the shape of
-  the poem shows. Counts that stray from the poem's usual line length turn
-  amber; in a haiku, lines that hit 5-7-5 turn green.
+  the poem shows. Counts that stray from what the form expects turn amber:
+  ten-ish for sonnets, blank verse and heroic couplets; long-long-short-short-long
+  for a limerick; otherwise the poem's own most common line length. In a
+  haiku or tanka, lines that hit their count turn green.
 - **A form header** above each poem: *haiku*, *tanka*, *limerick*,
   *Shakespearean / Petrarchan / Spenserian sonnet*, *villanelle*,
   *terza rima*, *ballad stanzas*, *heroic couplets*, *blank verse*,
