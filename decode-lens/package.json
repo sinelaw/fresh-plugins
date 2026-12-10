@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "decode-lens",
+  "version": "0.1.0",
+  "description": "Inline, human-readable annotations for Unix timestamps, JWTs, UUIDv7/ULIDs, base64 and percent-encoded strings",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["decode", "jwt", "timestamp", "base64", "uuid", "ulid", "inlay", "logs"],
+  "fresh": {
+    "min_version": "0.5.0",
+    "entry": "decode_lens.ts"
+  }
+}
