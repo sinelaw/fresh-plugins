@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "context-basket",
+  "version": "0.1.0",
+  "description": "Hand-pick the exact files and line ranges a coding agent should see, watch the token budget, and copy them out as one prompt bundle",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["ai", "agents", "context", "prompt", "llm", "repomix", "claude", "codex"],
+  "fresh": {
+    "min_version": "0.5.11",
+    "entry": "context_basket.ts"
+  }
+}
