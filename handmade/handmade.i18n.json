@@ -17,7 +17,7 @@
     "kind.E": "rewritten",
     "kind.O": "original",
     "report.title": "Handmade",
-    "report.subtitle": "How the words in this file got here. Nothing is generated; the plugin only watches.",
+    "report.subtitle": "How the words in this file got here. Nothing is generated.",
     "report.keystrokes": "Keystrokes",
     "report.active": "Time writing",
     "report.pastes": "Pastes",
@@ -29,7 +29,7 @@
     "report.more": "…and %{n} smaller ones (Handmade: Next Passage Not Typed by Hand walks them all)",
     "report.fingerprint": "Fingerprint",
     "report.footer": "Enter: jump to passage · q: close",
-    "status.report": "Handmade: %{share} of this file typed by hand",
+    "status.report": "Handmade: %{share}",
     "status.xray_on": "Handmade X-Ray: on (amber pasted · violet agent/disk · blue rewritten)",
     "status.xray_off": "Handmade X-Ray: off",
     "status.gutter_on": "Handmade gutter: on",
@@ -39,9 +39,11 @@
     "status.forget_confirm": "Handmade: run Forget again within 5 seconds to erase this file's ledger",
     "status.forgot": "Handmade: ledger reset for this file",
     "status.not_tracked": "Handmade: this buffer isn't tracked",
-    "status.too_big": "Handmade: file too large to track (over 4 MB)",
+    "status.too_big": "Handmade: file too large to track (over 2 MB)",
     "status.agent_edit": "Handmade: file changed on disk, %{n} bytes now attributed to agent/disk",
-    "status.changed_outside": "Handmade: file changed since last save in Fresh, %{n} bytes attributed to agent/disk"
+    "status.changed_outside": "Handmade: file changed since last save in Fresh, %{n} bytes attributed to agent/disk",
+    "badge": "¶ %{pct}% by hand",
+    "report.empty": "Nothing yet. Start writing."
   },
   "de": {
     "cmd.report": "Handmade: Autorschaftsbericht",
@@ -61,7 +63,7 @@
     "kind.E": "umgeschr.",
     "kind.O": "vorher da",
     "report.title": "Handmade",
-    "report.subtitle": "Wie die Wörter in diese Datei kamen. Nichts wird generiert; das Plugin schaut nur zu.",
+    "report.subtitle": "Wie die Wörter hierher kamen. Nichts wird generiert.",
     "report.keystrokes": "Tastenanschläge",
     "report.active": "Schreibzeit",
     "report.pastes": "Einfügungen",
@@ -73,7 +75,7 @@
     "report.more": "…und %{n} kleinere",
     "report.fingerprint": "Fingerabdruck",
     "report.footer": "Enter: zur Passage · q: schließen",
-    "status.report": "Handmade: %{share} dieser Datei von Hand getippt",
+    "status.report": "Handmade: %{share}",
     "status.xray_on": "Handmade-Röntgenblick: an (bernstein eingefügt · violett Agent · blau umgeschrieben)",
     "status.xray_off": "Handmade-Röntgenblick: aus",
     "status.gutter_on": "Handmade-Rand: an",
@@ -83,9 +85,11 @@
     "status.forget_confirm": "Handmade: Befehl innerhalb von 5 Sekunden erneut ausführen, um den Verlauf zu löschen",
     "status.forgot": "Handmade: Verlauf dieser Datei zurückgesetzt",
     "status.not_tracked": "Handmade: dieser Puffer wird nicht verfolgt",
-    "status.too_big": "Handmade: Datei zu groß (über 4 MB)",
+    "status.too_big": "Handmade: Datei zu groß (über 2 MB)",
     "status.agent_edit": "Handmade: Datei auf der Platte geändert, %{n} Bytes jetzt Agent/Disk zugeordnet",
-    "status.changed_outside": "Handmade: Datei seit dem letzten Speichern geändert, %{n} Bytes Agent/Disk zugeordnet"
+    "status.changed_outside": "Handmade: Datei seit dem letzten Speichern geändert, %{n} Bytes Agent/Disk zugeordnet",
+    "badge": "¶ %{pct}% von Hand",
+    "report.empty": "Noch nichts. Fang an zu schreiben."
   },
   "es": {
     "cmd.report": "Handmade: Informe de autoría",
@@ -105,7 +109,7 @@
     "kind.E": "reescrito",
     "kind.O": "original",
     "report.title": "Handmade",
-    "report.subtitle": "Cómo llegaron las palabras a este archivo. No se genera nada; el plugin solo observa.",
+    "report.subtitle": "Cómo llegaron aquí las palabras. No se genera nada.",
     "report.keystrokes": "Pulsaciones",
     "report.active": "Tiempo escribiendo",
     "report.pastes": "Pegados",
@@ -117,7 +121,7 @@
     "report.more": "…y %{n} más pequeños",
     "report.fingerprint": "Huella",
     "report.footer": "Enter: ir al pasaje · q: cerrar",
-    "status.report": "Handmade: %{share} de este archivo escrito a mano",
+    "status.report": "Handmade: %{share}",
     "status.xray_on": "Handmade rayos X: activado (ámbar pegado · violeta agente · azul reescrito)",
     "status.xray_off": "Handmade rayos X: desactivado",
     "status.gutter_on": "Margen Handmade: activado",
@@ -127,8 +131,10 @@
     "status.forget_confirm": "Handmade: ejecuta Olvidar otra vez en 5 segundos para borrar el registro",
     "status.forgot": "Handmade: registro reiniciado para este archivo",
     "status.not_tracked": "Handmade: este búfer no se registra",
-    "status.too_big": "Handmade: archivo demasiado grande (más de 4 MB)",
+    "status.too_big": "Handmade: archivo demasiado grande (más de 2 MB)",
     "status.agent_edit": "Handmade: el archivo cambió en disco, %{n} bytes atribuidos a agente/disco",
-    "status.changed_outside": "Handmade: el archivo cambió fuera de Fresh, %{n} bytes atribuidos a agente/disco"
+    "status.changed_outside": "Handmade: el archivo cambió fuera de Fresh, %{n} bytes atribuidos a agente/disco",
+    "badge": "¶ %{pct}% a mano",
+    "report.empty": "Nada todavía. Empieza a escribir."
   }
 }

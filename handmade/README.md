@@ -56,4 +56,6 @@ Turn it off with **Settings → Plugins → handmade → Status Bar Badge**.
   *by hand*.
 - Ledgers are tied to the file path; renaming a file outside Fresh starts a
   fresh ledger.
-- Files over 4 MB aren't tracked.
+- Files over 2 MB aren't tracked. On files near that size, each pause in
+  typing costs the plugin thread up to a second of work (the editor itself
+  stays responsive); typical essays, chapters and notes are far smaller.

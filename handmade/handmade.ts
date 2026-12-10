@@ -64,7 +64,7 @@ const PANEL_MODE = "handmade-report";
 const PANEL_NAME = "*Handmade*";
 const IDLE_MS = 60_000;
 const SETTLE_MS = 120;
-const MAX_TRACK_BYTES = 4 * 1024 * 1024;
+const MAX_TRACK_BYTES = 2 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 1024 * 1024;
 
 const ledgers = new Map<number, Ledger>();
@@ -374,6 +374,8 @@ async function ensure(bufferId: number): Promise<Ledger | null> {
     l.segs = normalize([{ k: "O", n: blen(text) }]);
   }
   l.ready = true;
+  // Record what we just worked out, so the outside change is counted once.
+  if (restored?.changedOutside && !editor.isBufferModified(bufferId)) save(l);
   paint(bufferId);
   return l;
 }
@@ -623,7 +625,7 @@ function handShare(l: Ledger): string {
   const t = tally(l.segs);
   const all = KINDS.reduce((a, k) => a + t[k], 0);
   if (all === 0) return "¶ —";
-  return "¶ " + Math.round((t.T * 100) / all) + "% by hand";
+  return editor.t("badge", { pct: String(Math.round((t.T * 100) / all)) });
 }
 
 function paintStatus(bufferId: number): void {
@@ -680,27 +682,48 @@ interface Passage {
   preview: string;
 }
 
+/** Runs of text not typed by hand. Adjacent pasted / agent / rewritten
+ *  segments merge into one passage, labelled with whichever kind has the
+ *  most bytes in it (a pasted quote with one word replaced is still one
+ *  pasted passage). */
 function passages(l: Ledger): Passage[] {
   const ls = lineStarts(l.text);
   const out: Passage[] = [];
+  const runs: { start: number; end: number; by: Record<Kind, number> }[] = [];
   let pos = 0;
   for (const s of l.segs) {
     if (s.k === "P" || s.k === "X" || s.k === "E") {
-      // Find the line of `pos` by binary search over line byte starts.
-      let lo = 0;
-      let hi = ls.bytes.length - 2;
-      while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1;
-        if (ls.bytes[mid] <= pos) lo = mid;
-        else hi = mid - 1;
+      const last = runs[runs.length - 1];
+      if (last && last.end === pos) {
+        last.end += s.n;
+        last.by[s.k] += s.n;
+      } else {
+        const by: Record<Kind, number> = { T: 0, P: 0, X: 0, E: 0, O: 0 };
+        by[s.k] = s.n;
+        runs.push({ start: pos, end: pos + s.n, by });
       }
-      const ci = charIndexOfByte(l.text, pos);
-      const ce = charIndexOfByte(l.text, pos + s.n);
-      let preview = l.text.slice(ci, Math.min(ce, ci + 200)).replace(/\s+/g, " ").trim();
-      if (preview.length > 46) preview = preview.slice(0, 45) + "…";
-      if (preview.length > 0) out.push({ k: s.k, start: pos, bytes: s.n, line: lo, preview });
     }
     pos += s.n;
+  }
+  for (const r of runs) {
+    let k: Kind = "P";
+    for (const c of ["P", "X", "E"] as Kind[]) if (r.by[c] > r.by[k]) k = c;
+    // Point at the first visible character, not a leading newline.
+    const ci0 = charIndexOfByte(l.text, r.start);
+    const ce0 = charIndexOfByte(l.text, r.end);
+    const lead = l.text.slice(ci0, ce0).match(/^\s*/)![0];
+    const at = r.start + blen(lead);
+    // Find the line of `at` by binary search over line byte starts.
+    let lo = 0;
+    let hi = ls.bytes.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (ls.bytes[mid] <= at) lo = mid;
+      else hi = mid - 1;
+    }
+    let preview = l.text.slice(ci0, Math.min(ce0, ci0 + 200)).replace(/\s+/g, " ").trim();
+    if (preview.length > 46) preview = preview.slice(0, 45) + "…";
+    if (preview.length > 0) out.push({ k, start: at, bytes: r.end - r.start, line: lo, preview });
   }
   return out;
 }
@@ -772,7 +795,8 @@ function reportEntries(bufferId: number, l: Ledger): TextPropertyEntry[] {
     style: { bold: true, underline: true },
   });
   if (ps.length === 0) {
-    out.push({ text: "   " + editor.t("report.none") + "\n", style: { fg: COLOR.T, italic: true } });
+    const msg = t.T > 0 ? editor.t("report.none") : editor.t("report.empty");
+    out.push({ text: "   " + msg + "\n", style: { fg: COLOR.T, italic: true } });
   }
   const shown = [...ps].sort((a, b) => b.bytes - a.bytes).slice(0, 12).sort((a, b) => a.start - b.start);
   for (const p of shown) {
