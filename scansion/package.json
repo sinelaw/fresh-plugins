@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "scansion",
+  "version": "0.1.0",
+  "description": "A poet's margin: live syllable counts, colour-coded rhyme scheme letters and form detection (haiku, limerick, sonnet, villanelle…) beside every line of verse",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["poetry", "verse", "lyrics", "syllables", "rhyme", "meter", "haiku", "sonnet", "writing", "prose"],
+  "fresh": {
+    "min_version": "0.5.11",
+    "entry": "scansion.ts"
+  }
+}
