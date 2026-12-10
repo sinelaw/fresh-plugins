@@ -72,7 +72,7 @@ jobs:
         run: python3 .github/ci/ci.py static --schemas "$RUNNER_TEMP/schemas"
 
   install:
-    name: Install every package into Fresh ${{ needs.fresh-release.outputs.tag }}
+    name: Install, API-check and type-check packages
     needs: fresh-release
     runs-on: ubuntu-latest
     timeout-minutes: 20
