@@ -28,7 +28,7 @@ leaves your machine. The plugin only watches.
 | `Handmade: Next Passage Not Typed by Hand` | Jump to the next pasted / agent / rewritten passage |
 | `Handmade: Forget Ledger for This File` | Reset the file's history (run twice within 5 s) |
 
-The status bar shows `✍ 87%` — the share of the current file typed by hand.
+The status bar shows `¶ 87% by hand` — the share of the current file typed by hand.
 Turn it off with **Settings → Plugins → handmade → Status Bar Badge**.
 
 ## How it works

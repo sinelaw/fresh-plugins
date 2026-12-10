@@ -38,6 +38,7 @@ interface Ledger {
   stats: Stats;
   version: number; // bumped by every edit event
   lastEventAt: number;
+  lastDraftAt: number;
 }
 
 const KINDS: Kind[] = ["T", "P", "X", "E", "O"];
@@ -165,8 +166,9 @@ function segDelete(segs: Seg[], start: number, end: number): Seg[] {
   const t = total(segs);
   end = Math.min(end, t);
   if (start >= end) return segs;
-  const j = splitAt(segs, end);
+  // Split at the start first: splitting there afterwards would shift `j`.
   const i = splitAt(segs, start);
+  const j = splitAt(segs, end);
   segs.splice(i, j - i);
   return normalize(segs);
 }
@@ -257,7 +259,10 @@ function decodeSegs(str: string): Seg[] {
   return str.split(",").map((x) => ({ k: x[0] as Kind, n: parseInt(x.slice(1), 36) }));
 }
 
-function save(l: Ledger): void {
+/** Persist the ledger. `draft` records track unsaved edits (so a restart
+ *  that restores unsaved changes keeps their attribution); the plain
+ *  record matches the file as last saved. */
+function save(l: Ledger, draft = false): void {
   if (!l.ready || !l.path) return;
   const text = l.text;
   const record = {
@@ -270,7 +275,23 @@ function save(l: Ledger): void {
     snapshot: blen(text) <= MAX_SNAPSHOT_BYTES ? text : null,
     savedAt: Date.now(),
   };
-  editor.stateSet(STATE_NS, stateKey(l.path), JSON.stringify(record));
+  editor.stateSet(STATE_NS, stateKey(l.path) + (draft ? "d" : ""), JSON.stringify(record));
+  if (draft) l.lastDraftAt = Date.now();
+  else editor.stateDelete(STATE_NS, stateKey(l.path) + "d");
+}
+
+/** A record (draft or saved) that describes exactly `text`. */
+function loadExact(path: string, suffix: string, text: string): { segs: Seg[]; stats: Stats } | null {
+  const raw = editor.stateGet(STATE_NS, stateKey(path) + suffix);
+  if (!raw) return null;
+  try {
+    const rec = JSON.parse(raw) as Record1;
+    const segs = decodeSegs(rec.segs);
+    if (rec.hash !== fnv(text) || total(segs) !== blen(text)) return null;
+    return { segs, stats: { ...newStats(), ...(rec.stats ?? {}) } };
+  } catch {
+    return null;
+  }
 }
 
 interface Record1 {
@@ -283,6 +304,8 @@ interface Record1 {
 }
 
 function load(path: string, text: string): { segs: Seg[]; stats: Stats; changedOutside: boolean } | null {
+  const draft = loadExact(path, "d", text);
+  if (draft) return { ...draft, changedOutside: false };
   const raw = editor.stateGet(STATE_NS, stateKey(path));
   if (!raw) return null;
   let rec: Record1;
@@ -329,6 +352,7 @@ async function ensure(bufferId: number): Promise<Ledger | null> {
     stats: newStats(),
     version: 0,
     lastEventAt: 0,
+    lastDraftAt: 0,
   };
   ledgers.set(bufferId, l);
   const text = await editor.getBufferText(bufferId);
@@ -447,7 +471,19 @@ registerHandler("handmade_settle", async () => {
       continue;
     }
     if (text !== l.text) {
-      l.segs = reconcile(l.text, text, l.segs, "E");
+      const untouched = l.version === 0 && l.stats.keys === 0 && l.stats.pastes === 0;
+      const known = l.path ? (untouched ? load(l.path, text) : loadExact(l.path, "d", text)) : null;
+      if (known) {
+        // The buffer was filled in after we first looked (a late load, or
+        // unsaved changes restored from the last session) and we have a
+        // ledger for exactly this text.
+        l.segs = known.segs;
+        l.stats = known.stats;
+      } else if (untouched && l.text === "") {
+        l.segs = normalize([{ k: "O", n: blen(text) }]);
+      } else {
+        l.segs = reconcile(l.text, text, l.segs, "E");
+      }
       l.text = text;
     }
     if (total(l.segs) !== blen(l.text)) {
@@ -456,6 +492,8 @@ registerHandler("handmade_settle", async () => {
       const want = blen(l.text);
       l.segs = t > want ? segDelete(l.segs, want, t) : segInsert(l.segs, t, want - t, "E");
     }
+    const every = blen(l.text) > 256 * 1024 ? 10_000 : 1_000;
+    if (l.path && now - l.lastDraftAt > every && editor.isBufferModified(id)) save(l, true);
     paint(id);
   }
   if (pending && settleTimer === null) settleTimer = editor.setTimeout(SETTLE_MS, "handmade_settle");
@@ -584,8 +622,8 @@ function paintXray(bufferId: number, l: Ledger): void {
 function handShare(l: Ledger): string {
   const t = tally(l.segs);
   const all = KINDS.reduce((a, k) => a + t[k], 0);
-  if (all === 0) return "✍ —";
-  return "✍ " + Math.round((t.T * 100) / all) + "%";
+  if (all === 0) return "¶ —";
+  return "¶ " + Math.round((t.T * 100) / all) + "% by hand";
 }
 
 function paintStatus(bufferId: number): void {
@@ -679,7 +717,7 @@ function reportEntries(bufferId: number, l: Ledger): TextPropertyEntry[] {
   const t = tally(l.segs);
   const all = KINDS.reduce((a, k) => a + t[k], 0);
 
-  out.push({ text: " ✍  " + editor.t("report.title") + " · " + name + "\n", style: { fg: COLOR.T, bold: true } });
+  out.push({ text: " ¶ " + editor.t("report.title") + " · " + name + "\n", style: { fg: COLOR.T, bold: true } });
   out.push({ text: " " + editor.t("report.subtitle") + "\n\n", style: { fg: dim, italic: true } });
 
   const W = 28;
@@ -898,17 +936,26 @@ editor.defineMode(PANEL_MODE, [
 
 editor.defineConfigBoolean("status_bar_badge", {
   default: true,
-  description: "Show how much of the current file you typed by hand (e.g. ✍ 87%) in the status bar.",
+  description: "Show how much of the current file you typed by hand (e.g. ¶ 87% by hand) in the status bar.",
 });
 editor.registerStatusBarElement(STATUS_TOKEN, editor.t("statusbar.label"));
-(() => {
+function placeBadge(): void {
   const cfg = (editor.getPluginConfig() ?? {}) as { status_bar_badge?: boolean };
   if (cfg.status_bar_badge === false) return;
   const token = `{${editor.pluginName()}:${STATUS_TOKEN}}`;
   const bar = editor.getConfig().editor?.status_bar ?? {};
   const placed = [...(bar.left ?? []), ...(bar.right ?? [])].includes(token);
+  // Written to the runtime layer, not config.json: turning the setting off
+  // removes the badge at next start.
   if (!placed) editor.setSetting("editor.status_bar.right", [token, ...(bar.right ?? [])]);
-})();
+  paintStatus(editor.getActiveBufferId());
+}
+registerHandler("handmade_ready", placeBadge);
+editor.on("ready", "handmade_ready");
+editor.on("config_changed", "handmade_ready");
+// Installed mid-session ("ready" already fired): place it now if the
+// config is readable already.
+if ((editor.getConfig().editor?.status_bar?.right ?? []).length > 0) placeBadge();
 
 // Start a ledger for whatever is open when the plugin loads.
 for (const b of editor.listBuffers()) {
