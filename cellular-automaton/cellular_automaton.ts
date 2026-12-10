@@ -86,11 +86,13 @@ const FLAKES_PLAIN: FlakeKind[] = [
   { chars: ["•", "*", "+"], speed: [0.25, 0.45], fg: [200, 222, 255], weight: 3 },
   { chars: ["❄", "❅", "❆", "✻", "✼"], speed: [0.4, 0.6], fg: [255, 255, 255], weight: 2 },
 ];
-// With a Nerd Font: Font Awesome, Weather Icons and Material Design snowflakes.
+// With a Nerd Font, the big flakes are its snowflake glyphs: Font Awesome
+// (U+F2DC), Weather Icons (U+E36F, Nerd Fonts' home for wi-snowflake-cold)
+// and Material Design (U+F0717, U+F0F2A).
 const FLAKES_NERD: FlakeKind[] = [
   { chars: ["·", "∙"], speed: [0.15, 0.3], fg: [150, 175, 215], weight: 4 },
-  { chars: ["•", "\u{f01b}"], speed: [0.25, 0.45], fg: [200, 222, 255], weight: 3 },
-  { chars: ["\u{f2dc}", "\u{f076}", "\u{f0717}"], speed: [0.4, 0.6], fg: [255, 255, 255], weight: 2 },
+  { chars: ["•", "*"], speed: [0.25, 0.45], fg: [200, 222, 255], weight: 3 },
+  { chars: ["\u{f2dc}", "\u{e36f}", "\u{f0717}", "\u{f0f2a}"], speed: [0.4, 0.6], fg: [255, 255, 255], weight: 2 },
 ];
 
 const t = (key: string, params?: Record<string, string>): string => editor.t(key, params);
