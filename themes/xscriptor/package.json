@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/sinelaw/fresh/main/crates/fresh-editor/plugins/schemas/package.schema.json",
   "name": "xscriptor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Xscriptor city-themed color schemes (Berlin, Bogota, Helsinki, and more)",
   "type": "theme",
   "author": "Xscriptor",
