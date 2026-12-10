@@ -28,6 +28,7 @@ interface Stroke {
   ch: string;
   kind: Kind;
   shade: number; // index into the palette for its kind
+  t: number; // growth time: steps from the seed along its branch
 }
 
 interface Day {
@@ -193,10 +194,10 @@ function plan(w: number, h: number, seed: number): Stroke[] {
   let sides = r() < 0.5 ? 0 : 1;
   let budget = 2600; // hard cap on strokes, so a freak seed can't run away
 
-  const draw = (x: number, y: number, ch: string, kind: Kind) => {
+  const draw = (x: number, y: number, ch: string, kind: Kind, time: number) => {
     if (x < 0 || x >= w || y < 0 || y >= h) return;
     const palette = kind === "leaf" || kind === "dying" ? LEAF : TRUNK;
-    strokes.push({ x, y, ch, kind, shade: Math.floor(r() * palette.length) });
+    strokes.push({ x, y, ch, kind, shade: Math.floor(r() * palette.length), t: time });
   };
 
   const glyph = (kind: Kind, life: number, dx: number, dy: number): string => {
@@ -217,13 +218,14 @@ function plan(w: number, h: number, seed: number): Stroke[] {
     return "/|";
   };
 
-  const grow = (x: number, y: number, kind: Kind, life: number) => {
+  const grow = (x: number, y: number, kind: Kind, life: number, t0: number) => {
     const start = life;
     let cooldown = spread;
     while (life > 0 && budget > 0) {
       budget--;
       life--;
       const age = start - life;
+      const now = t0 + age;
       let dx = 0;
       let dy = 0;
       switch (kind) {
@@ -257,21 +259,23 @@ function plan(w: number, h: number, seed: number): Stroke[] {
       }
       if (dy > 0 && y > h - 3) dy = 0; // don't dig into the pot
       if (dy < 0 && y < 2) dy = 0; // nor out through the header
+      if (x + dx < 2) dx = Math.abs(dx); // and keep off the panel's edges
+      if (x + dx > w - 4) dx = -Math.abs(dx);
 
       if (life < 3) {
-        grow(x, y, "leaf", life);
+        grow(x, y, "leaf", kind === "leaf" ? life : life + 2, now);
       } else if (kind === "trunk" && life < spread + 2) {
-        grow(x, y, "dying", life);
+        grow(x, y, "dying", life, now);
       } else if ((kind === "left" || kind === "right") && life < spread + 2) {
-        grow(x, y, "dying", life);
-      } else if (kind === "trunk" && (r() < 0.33 || life % spread === 0)) {
+        grow(x, y, "dying", life, now);
+      } else if (kind === "trunk" && age > spread * 1.5 && y < h - 6 && (r() < 0.4 || life % spread === 0)) {
         if (r() < 0.125 && life > 7) {
           cooldown = spread * 2;
-          grow(x, y, "trunk", life + pick(r, [[-2, 1], [-1, 1], [0, 1], [1, 1], [2, 1]]));
+          grow(x, y, "trunk", life + pick(r, [[-2, 1], [-1, 1], [0, 1], [1, 1], [2, 1]]), now);
         } else if (cooldown <= 0) {
-          cooldown = spread * 2;
+          cooldown = Math.round(spread * 1.4);
           sides++;
-          grow(x, y, sides % 2 === 0 ? "left" : "right", life + spread);
+          grow(x, y, sides % 2 === 0 ? "left" : "right", Math.round(life * 0.75) + spread, now);
         }
       }
       cooldown--;
@@ -279,12 +283,14 @@ function plan(w: number, h: number, seed: number): Stroke[] {
       x += dx;
       y += dy;
       const s = glyph(kind, life, dx, dy);
-      for (let i = 0; i < s.length; i++) draw(x + i, y, s[i], life < 3 ? "leaf" : kind);
+      for (let i = 0; i < s.length; i++) draw(x + i, y, s[i], life < 3 ? "leaf" : kind, now);
     }
   };
 
-  grow(Math.floor(w / 2) - 1, h - 1, "trunk", life0);
-  return strokes;
+  grow(Math.floor(w / 2) - 1, h - 1, "trunk", life0, 0);
+  // Reveal the tree as it would really grow: every branch at once, trunk
+  // first, leaves last (a stable sort keeps the walk order within a step).
+  return strokes.map((s, i) => ({ s, i })).sort((a, b) => a.s.t - b.s.t || a.i - b.i).map((e) => e.s);
 }
 
 // --------------------------------------------------------------------------
@@ -360,8 +366,9 @@ function render(p: Panel): TextPropertyEntry[] {
     const s = p.plan[i];
     let fg: RGB;
     if (s.kind === "leaf" || s.kind === "dying") {
-      fg = bloom && s.shade % 3 === 0 ? BLOSSOM[s.shade % BLOSSOM.length] : LEAF[s.shade % LEAF.length];
-      tg[s.y][s.x] = { ch: bloom && s.shade % 3 === 0 ? "✿" : s.ch, fg, bold: s.shade === 2 };
+      const flower = bloom && (s.x * 7 + s.y * 13 + s.shade) % 4 === 0;
+      fg = flower ? BLOSSOM[(s.x + s.y) % BLOSSOM.length] : LEAF[s.shade % LEAF.length];
+      tg[s.y][s.x] = { ch: flower ? "✿" : s.ch, fg, bold: flower || s.shade === 2 };
     } else {
       fg = TRUNK[s.shade % TRUNK.length];
       tg[s.y][s.x] = { ch: s.ch, fg, bold: s.shade === 2 };
