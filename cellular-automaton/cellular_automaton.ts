@@ -23,7 +23,8 @@ interface Cell {
   ch: string; // " " = empty
   fg: RGB | null;
   bold: boolean;
-  snow: number; // 0 = not snow, 1..4 = settled snow depth (partial block → full)
+  snow: number; // 0 = not snow, 1..5 = settled snow depth (thin layer → full block)
+  cap?: boolean; // snow resting directly on a line of text: stays a thin cap
 }
 
 interface Flake {
@@ -31,6 +32,8 @@ interface Flake {
   y: number; // float rows
   vy: number;
   ch: string;
+  ledge: number; // last line of text this flake met, and whether it stuck there
+  caught: boolean;
 }
 
 type Kind = "rain" | "life" | "snow";
@@ -42,6 +45,8 @@ interface Run {
   viewBuffer: number;
   w: number;
   h: number;
+  vp: ViewportInfo; // the source pane's view when the animation started
+  gutter: string[]; // per row: a copy of the source pane's line-number gutter
   grid: Cell[][];
   flakes: Flake[];
   frame: number;
@@ -59,6 +64,11 @@ const FRAME_MS: Record<Kind, number> = { rain: 45, life: 110, snow: 70 };
 const SNOW_LEVELS = ["▁", "▂", "▄", "▆", "█"]; // depth 1..5
 const SNOW_RGB: RGB = [235, 242, 255];
 const FLAKE_CHARS = ["*", "·", "•", "❄", "*", "·"];
+// Theme key for gutter numbers. Joined at runtime so `fresh --cmd script check`
+// doesn't mistake the string for an `editor.*` API call.
+const LINE_NUMBER_FG = ["editor", "line_number_fg"].join(".");
+const CAP_DEPTH = 2; // snow on a line of text stays a thin cap ("▂")
+const LEDGE_CATCH = 0.4; // share of flakes a line of text catches
 const FLAKE_RGB: RGB[] = [[255, 255, 255], [200, 225, 255], [170, 205, 255]];
 
 const t = (key: string, params?: Record<string, string>): string => editor.t(key, params);
@@ -131,6 +141,22 @@ async function snapshot(bufferId: number, vp: ViewportInfo, w: number, h: number
   return grid;
 }
 
+/** Rebuild the gutter text ("  12 │ ") the source pane shows for each row. */
+async function gutterRows(vp: ViewportInfo): Promise<string[]> {
+  const cfg = editor.getConfig() as Record<string, { line_numbers?: boolean } | undefined> | null;
+  const editorCfg = cfg ? cfg["editor"] : undefined;
+  if (editorCfg && editorCfg.line_numbers === false) return [];
+  const total = Math.max(1, (await editor.getBufferLineCount()) ?? 1);
+  const digits = String(total).length;
+  const rows: string[] = [];
+  for (let row = 0; row < vp.height; row++) {
+    const n = vp.topLine === null ? null : vp.topLine + row + 1;
+    const label = n !== null && n <= total ? String(n) : "";
+    rows.push("  " + label.padStart(digits) + " │ ");
+  }
+  return rows;
+}
+
 // --------------------------------------------------------------------------
 // Rendering
 // --------------------------------------------------------------------------
@@ -164,17 +190,20 @@ function render(r: Run): TextPropertyEntry[] {
     }
     let last = cells.length;
     while (last > 0 && cells[last - 1].ch === " ") last--;
-    let text = "";
+    const prefix = r.gutter[y] ?? "";
+    const off = prefix.length;
+    let text = prefix;
     const overlays: InlineOverlay[] = [];
+    if (off > 0) overlays.push({ start: 0, end: off, unit: "char", style: { fg: LINE_NUMBER_FG } });
     let runStart = 0;
     for (let x = 0; x < last; x++) {
       text += cells[x].ch;
       if (x === last - 1 || !sameStyle(cells[x], cells[x + 1])) {
         const c = cells[x];
         if (c.snow) {
-          overlays.push({ start: runStart, end: x + 1, unit: "char", style: { fg: SNOW_RGB } });
+          overlays.push({ start: off + runStart, end: off + x + 1, unit: "char", style: { fg: SNOW_RGB } });
         } else if (c.fg) {
-          overlays.push({ start: runStart, end: x + 1, unit: "char", style: { fg: c.fg, bold: c.bold } });
+          overlays.push({ start: off + runStart, end: off + x + 1, unit: "char", style: { fg: c.fg, bold: c.bold } });
         }
         runStart = x + 1;
       }
@@ -198,7 +227,7 @@ function stepRain(r: Run): boolean {
   const g = r.grid;
   // Warm-up: in the first frames only some letters let go, so the text
   // visibly crumbles from the bottom up instead of dropping as a block.
-  const letGo = Math.min(1, 0.15 + r.frame * 0.04);
+  const letGo = Math.min(1, 0.04 + r.frame * 0.012);
   for (let y = r.h - 2; y >= 0; y--) {
     const leftFirst = Math.random() < 0.5;
     for (let i = 0; i < r.w; i++) {
@@ -270,6 +299,23 @@ function stepLife(r: Run): boolean {
   return changed;
 }
 
+/** A blank between two letters on the same row: snow caps words, it doesn't fill them. */
+function newSnow(): Cell {
+  return { ch: SNOW_LEVELS[0], fg: SNOW_RGB, bold: false, snow: 1 };
+}
+
+function maxDepth(c: Cell): number {
+  return c.cap ? CAP_DEPTH : SNOW_LEVELS.length;
+}
+
+function isWordGap(r: Run, x: number, y: number): boolean {
+  if (y < 0 || y >= r.h || x <= 0 || x >= r.w - 1) return false;
+  const row = r.grid[y];
+  const l = row[x - 1];
+  const rr = row[x + 1];
+  return l.ch !== " " && !l.snow && rr.ch !== " " && !rr.snow;
+}
+
 /** Let It Snow: flakes drift down and settle on top of whatever is below. */
 function stepSnow(r: Run): boolean {
   const g = r.grid;
@@ -282,6 +328,8 @@ function stepSnow(r: Run): boolean {
       y: -Math.random(),
       vy: 0.25 + Math.random() * 0.35,
       ch: FLAKE_CHARS[Math.floor(Math.random() * FLAKE_CHARS.length)],
+      ledge: -1,
+      caught: false,
     });
   }
   const wind = Math.sin(r.frame / 40) * 0.35;
@@ -294,39 +342,72 @@ function stepSnow(r: Run): boolean {
       const nx = f.x + (wind > 0 ? 1 : -1);
       if (nx >= 0 && nx < r.w && (oldY < 0 || g[oldY][nx].ch === " ")) f.x = nx;
     }
-    let y = Math.floor(f.y);
+    const y = Math.floor(f.y);
     // Walk down cell by cell so a fast flake can't skip over a ledge.
+    // Lines of text are ledges: each catches some flakes (a snow cap on the
+    // line), and the rest drift on behind the letters to the lines below.
     let landed = false;
     for (let yy = Math.max(0, oldY); yy <= Math.min(y, r.h - 1); yy++) {
-      const below = yy + 1 < r.h ? g[yy + 1][f.x] : null;
       const here = g[yy][f.x];
-      if (here.snow && here.snow < SNOW_LEVELS.length) {
-        // Thicken a partial drift instead of stacking a new cell.
-        here.snow++;
-        here.ch = SNOW_LEVELS[here.snow - 1];
-        landed = true;
-        break;
-      }
-      if (here.ch !== " ") {
-        // Occupied (text or full snow) — settle just above, if there is room.
-        if (yy - 1 >= 0 && g[yy - 1][f.x].ch === " ") {
-          g[yy - 1][f.x] = { ch: SNOW_LEVELS[0], fg: SNOW_RGB, bold: false, snow: 1 };
+      if (here.snow) {
+        if (here.snow < maxDepth(here)) {
+          here.snow++;
+          here.ch = SNOW_LEVELS[here.snow - 1];
+        } else if (!here.cap && yy > 0 && g[yy - 1][f.x].ch === " " && !isWordGap(r, f.x, yy - 1)) {
+          g[yy - 1][f.x] = newSnow();
         }
         landed = true;
         break;
       }
-      if (below === null || below.ch !== " ") {
-        if (below && below.snow && below.snow < SNOW_LEVELS.length) {
-          below.snow++;
-          below.ch = SNOW_LEVELS[below.snow - 1];
-        } else {
-          g[yy][f.x] = { ch: SNOW_LEVELS[0], fg: SNOW_RGB, bold: false, snow: 1 };
-        }
+      if (here.ch !== " " || isWordGap(r, f.x, yy)) continue; // behind a letter
+      if (yy + 1 >= r.h) {
+        g[yy][f.x] = newSnow();
         landed = true;
         break;
+      }
+      const below = g[yy + 1][f.x];
+      if (below.snow && below.snow < maxDepth(below)) {
+        below.snow++;
+        below.ch = SNOW_LEVELS[below.snow - 1];
+        landed = true;
+        break;
+      }
+      if (below.cap) {
+        // A cap on a line of text is full: the flake melts.
+        landed = true;
+        break;
+      }
+      if (below.snow) {
+        // Landing on a full drift: slide off sideways if there is a lower
+        // spot next to it, so snow spreads into drifts instead of towers.
+        const d = Math.random() < 0.5 ? -1 : 1;
+        let slid = false;
+        for (const nx of [f.x + d, f.x - d]) {
+          if (nx >= 0 && nx < r.w && g[yy][nx].ch === " " && g[yy + 1][nx].ch === " ") {
+            f.x = nx;
+            f.y = yy + 0.5;
+            slid = true;
+            break;
+          }
+        }
+        if (slid) break;
+        g[yy][f.x] = newSnow();
+        landed = true;
+        break;
+      }
+      if (below.ch !== " " || isWordGap(r, f.x, yy + 1)) {
+        if (f.ledge !== yy + 1) {
+          f.ledge = yy + 1;
+          f.caught = Math.random() < LEDGE_CATCH;
+        }
+        if (f.caught) {
+          g[yy][f.x] = { ...newSnow(), cap: !below.snow };
+          landed = true;
+          break;
+        }
       }
     }
-    if (!landed && y < r.h) alive.push(f);
+    if (!landed && Math.floor(f.y) < r.h) alive.push(f);
   }
   r.flakes = alive;
   for (let x = 0; x < r.w && full; x++) if (g[0][x].ch === " ") full = false;
@@ -338,18 +419,24 @@ function stepSnow(r: Run): boolean {
 // --------------------------------------------------------------------------
 
 async function start(kind: Kind): Promise<void> {
-  if (run) stop(false);
   if (starting) return;
+  // Switching animations: the pane still shows the old animation, so start
+  // over from the buffer and view it replaced, not from the animation.
+  const prev = run;
+  if (prev) stop(false);
   starting = true;
   try {
-    const bufferId = editor.getActiveBufferId();
-    const splitId = editor.getActiveSplitId();
-    const vp = editor.getViewport();
+    const bufferId = prev ? prev.origBuffer : editor.getActiveBufferId();
+    const splitId = prev ? prev.splitId : editor.getActiveSplitId();
+    const vp = prev ? prev.vp : editor.getViewport();
     if (!vp || vp.width < 4 || vp.height < 2) {
       editor.setStatus(t("status.too_small"));
       return;
     }
-    const w = vp.width;
+    // The viewport width includes the line-number gutter. Draw a static copy
+    // of it so the hand-over from your buffer to the animation is seamless.
+    const gutter = prev ? prev.gutter : await gutterRows(vp);
+    const w = Math.max(1, vp.width - (gutter[0] ?? "").length);
     const h = vp.height;
     const grid = await snapshot(bufferId, vp, w, h);
     const hasText = grid.some((row) => row.some((c) => c.ch !== " "));
@@ -376,6 +463,8 @@ async function start(kind: Kind): Promise<void> {
       viewBuffer: res.bufferId,
       w,
       h,
+      vp,
+      gutter,
       grid,
       flakes: [],
       frame: 0,
