@@ -16,6 +16,15 @@ you can see where it gallops and where it plods.
 It only measures. Cadence never suggests, rewrites or generates a word — what
 you do with the music is up to you. Everything runs locally and offline.
 
+## Install
+
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
+
+   ```
+   https://github.com/sinelaw/fresh-plugins#cadence
+   ```
+
 ## Commands
 
 | Command | What it does |

@@ -2,12 +2,14 @@
 
 Syntax highlighting and LSP integration for [Zen-C](https://www.zenc-lang.org/) - a modern systems programming language that compiles to human-readable C.
 
-## Installation
+## Install
 
-Use **Package: Install from URL** in the command palette and enter:
-```
-https://github.com/sinelaw/fresh-plugins#languages/zenc
-```
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
+
+   ```
+   https://github.com/sinelaw/fresh-plugins#languages/zenc
+   ```
 
 ## Requirements
 

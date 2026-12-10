@@ -2,19 +2,20 @@
 
 Syntax highlighting and language support for the [Hare programming language](https://harelang.org/).
 
+## Install
+
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
+
+   ```
+   https://github.com/sinelaw/fresh-plugins#languages/hare
+   ```
+
 ## Features
 
 - Syntax highlighting for `.ha` files
 - Line comments (`//`)
 - LSP integration with `harepls`
-
-## Installation
-
-```
-:pkg install https://github.com/sinelaw/fresh-plugins#languages/hare
-```
-
-Or via the package manager UI (`:pkg list`).
 
 ## LSP Setup
 

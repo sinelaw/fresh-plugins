@@ -23,12 +23,17 @@ the Neovim plugin with "make it rain" and "game of life", plus a seasonal
 
 ## Install
 
-**Package: Install from URL** → `https://github.com/sinelaw/fresh-plugins#cellular-automaton`
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
+
+   ```
+   https://github.com/sinelaw/fresh-plugins#cellular-automaton
+   ```
+
+## Notes
 
 Run the commands from the command palette. There are no default keybindings;
 use the keybinding editor if you want an instant "I'm done for the day" key.
-
-## Notes
 
 - The animation covers the pane you were in when you ran the command, sized to
   its current viewport. Run it again after resizing to fill a new size.

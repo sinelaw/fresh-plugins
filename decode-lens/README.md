@@ -13,12 +13,12 @@ each value it recognizes. The note is virtual text, so the file never changes.
 
 ## Install
 
-From the command palette (`Ctrl+P`), run **`Package: Install from URL`** and
-enter:
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
 
-```
-https://github.com/sinelaw/fresh-plugins#decode-lens
-```
+   ```
+   https://github.com/sinelaw/fresh-plugins#decode-lens
+   ```
 
 ## What it decodes
 

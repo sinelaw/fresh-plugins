@@ -5,14 +5,14 @@ Highlights directive names, Host and Match blocks, comments, strings, numbers,
 patterns, environment variables, and percent tokens. Directive names are case-insensitive.
 Unknown directive names receive the same style as known directives; this is not a validator.
 
-## Installation
+## Install
 
-1. Open the command palette with `Ctrl+P` and type `>`.
-2. Select **Package: Install from https://github.com/sinelaw/fresh-plugins#languages/ssh-config**.
-3. Enter `https://github.com/sinelaw/fresh-plugins#languages/ssh-config`.
-4. Restart Fresh to load the package.
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
 
-For local development, enter the absolute path to this package directory.
+   ```
+   https://github.com/sinelaw/fresh-plugins#languages/ssh-config
+   ```
 
 ## File detection
 

@@ -2,12 +2,14 @@
 
 Syntax highlighting and LSP integration for [templ](https://templ.guide/) - a language for writing HTML user interfaces in Go.
 
-## Installation
+## Install
 
-Use **Package: Install from URL** in the command palette and enter:
-```
-https://github.com/sinelaw/fresh-plugins#languages/templ
-```
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
+
+   ```
+   https://github.com/sinelaw/fresh-plugins#languages/templ
+   ```
 
 ## Requirements
 

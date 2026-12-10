@@ -3,14 +3,14 @@
 GNU linker script highlighting for `.ld` and `.lds` files.
 Supports commands, symbols, the location counter, integer literals, and block comments.
 
-## Installation
+## Install
 
-1. Open the command palette with `Ctrl+P` and type `>`.
-2. Select **Package: Install from https://github.com/sinelaw/fresh-plugins#languages/linker-script**.
-3. Enter `https://github.com/sinelaw/fresh-plugins#languages/linker-script`.
-4. Restart Fresh to load the package.
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
 
-For local development, enter the absolute path to this package directory.
+   ```
+   https://github.com/sinelaw/fresh-plugins#languages/linker-script
+   ```
 
 Use **Set Language → Linker Script** for scripts with other filenames.
 This package provides highlighting. It does not run the linker.

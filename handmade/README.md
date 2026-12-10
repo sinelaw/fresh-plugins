@@ -18,6 +18,15 @@ and Draftback-style writing history: a way to show — to yourself, an editor, a
 teacher or a client — that the words are yours. Nothing is generated, nothing
 leaves your machine. The plugin only watches.
 
+## Install
+
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
+
+   ```
+   https://github.com/sinelaw/fresh-plugins#handmade
+   ```
+
 ## Commands
 
 | Command | What it does |
