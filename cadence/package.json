@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "cadence",
+  "version": "0.1.0",
+  "description": "Hear the rhythm of your prose: colour sentences by length, a sparkline score under every paragraph, drone warnings and a Rhythm Sheet",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["writing", "prose", "rhythm", "sentence", "style", "fiction", "essay", "markdown"],
+  "fresh": {
+    "min_version": "0.5.0",
+    "entry": "cadence.ts"
+  }
+}
