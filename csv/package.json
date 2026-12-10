@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/sinelaw/fresh/main/crates/fresh-editor/plugins/schemas/package.schema.json",
   "name": "csv",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "CSV/TSV spreadsheet viewer and editor with Lotus 1-2-3 style UI",
   "type": "plugin",
   "author": "Fresh Editor Team",

@@ -168,11 +168,15 @@ async function discoverLanguages(): Promise<void> {
     } else if (spellBackend === "aspell") {
       const result = await editor.spawnProcess("aspell", ["dicts"]);
       if (result.exit_code === 0) {
-        availableLanguages = result.stdout
-          .split("\n")
-          .map((l) => l.trim())
-          .filter((l) => l.length > 0)
-          .sort();
+        // Unique: each is a prompt row's id.
+        availableLanguages = Array.from(
+          new Set(
+            result.stdout
+              .split("\n")
+              .map((l) => l.trim())
+              .filter((l) => l.length > 0),
+          ),
+        ).sort();
       }
     }
     editor.debug(
@@ -745,8 +749,9 @@ registerHandler("spellcheck_correct_word", async function (): Promise<void> {
   // Open prompt with suggestions
   const promptLabel = editor.t("prompt.replace", { word: wordInfo.word });
   const promptPromise = editor.prompt(promptLabel, "");
+  // Each row's id is the word itself, so the list must not repeat one.
   editor.setPromptSuggestions(
-    suggestions.map((s) => ({ text: s })),
+    [...new Set(suggestions)].map((s) => ({ id: s, text: s })),
   );
   const replacement = await promptPromise;
 
@@ -844,6 +849,7 @@ registerHandler("spellcheck_language", async function (): Promise<void> {
   const promptPromise = editor.prompt(promptLabel, language);
   editor.setPromptSuggestions(
     availableLanguages.map((lang) => ({
+      id: lang,
       text: lang,
       description: lang === language ? "(current)" : undefined,
     })),

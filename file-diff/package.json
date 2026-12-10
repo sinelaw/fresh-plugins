@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/sinelaw/fresh/main/crates/fresh-editor/plugins/schemas/package.schema.json",
   "name": "file-diff",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Side-by-side diff of any two files on disk — no git, no repository required",
   "type": "plugin",
   "author": "Fresh Editor Team",
