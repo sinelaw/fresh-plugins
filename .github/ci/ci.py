@@ -12,11 +12,10 @@ Subcommands:
              every package through Fresh's own package manager (see
              install-driver.ts), then checks that each plugin loaded and each
              grammar registered.
-  api-check  Runs `fresh --cmd script check` on every plugin entry: parses it
-             and flags `editor.*` calls the installed Fresh does not have.
-             Needs `install` to have run first (it writes the API types).
   typecheck  Runs `tsc` on every plugin against the installed Fresh's
-             declarations (strict: any type error fails).
+             declarations (strict: any type error fails). This is also what
+             catches `editor.*` calls the installed Fresh does not have.
+             Needs `install` to have run first (it writes the API types).
 
 Requires Python 3.9+, plus jsonschema and PyYAML for `static`.
 
@@ -24,7 +23,6 @@ Run locally (with `fresh` on PATH; the sandbox goes to ./.ci-sandbox):
 
   python3 .github/ci/ci.py static --schemas DIR   # DIR: Fresh's plugins/schemas
   python3 .github/ci/ci.py install                # or: install --only calculator
-  python3 .github/ci/ci.py api-check
   python3 .github/ci/ci.py typecheck --tsc PATH_TO_TSC
 """
 
@@ -313,7 +311,7 @@ def run_check(cmd: list[str], label, cwd: Path, env=None) -> bool:
 
 
 # --------------------------------------------------------------------------- #
-# Sandbox shared by install / api-check / typecheck
+# Sandbox shared by install / typecheck
 # --------------------------------------------------------------------------- #
 
 
@@ -543,40 +541,6 @@ def check_report(packages: list[Package], request: dict, report: dict, log_lines
 
 
 # --------------------------------------------------------------------------- #
-# api-check
-# --------------------------------------------------------------------------- #
-
-
-def cmd_api_check(args: argparse.Namespace) -> int:
-    fresh = shutil.which(args.fresh) or args.fresh
-    home = Path(args.home).resolve()
-    env = sandbox_env(home)
-    if not (config_dir(home) / "types" / "fresh.d.ts").exists():
-        fail("api-check", "no API declarations in the sandbox; run `ci.py install` first")
-        return finish()
-
-    group("fresh --cmd script check")
-    for pkg in discover():
-        for entry in pkg.plugin_entries():
-            if not entry.is_file():
-                continue
-            result = subprocess.run(
-                [fresh, "--cmd", "script", "check", str(entry)],
-                env=env, capture_output=True, text=True,
-            )
-            out = (result.stdout + result.stderr).strip()
-            if result.returncode != 0:
-                # Keep the message, drop Rust backtraces and the search hints.
-                msg = out.split("\n\nStack backtrace:")[0]
-                lines = [l.strip() for l in msg.splitlines() if l.strip() and not l.strip().startswith("search:")]
-                fail(entry, "; ".join(lines))
-            else:
-                ok(_rel(entry))
-    endgroup()
-    return finish()
-
-
-# --------------------------------------------------------------------------- #
 # typecheck
 # --------------------------------------------------------------------------- #
 
@@ -632,7 +596,7 @@ def main() -> int:
     p.add_argument("--schemas", required=True, help="directory with package.schema.json and theme.schema.json")
     p.set_defaults(func=cmd_static)
 
-    for name, func in (("install", cmd_install), ("api-check", cmd_api_check), ("typecheck", cmd_typecheck)):
+    for name, func in (("install", cmd_install), ("typecheck", cmd_typecheck)):
         p = sub.add_parser(name)
         p.add_argument("--fresh", default="fresh", help="path to the fresh binary")
         p.add_argument("--home", default=str(ROOT / ".ci-sandbox"), help="throwaway HOME for the editor")
