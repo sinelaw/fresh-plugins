@@ -1,0 +1,31 @@
+{
+  "en": {
+    "cmd.toggle": "Bonsai: Toggle Panel",
+    "cmd.toggle_desc": "Show or hide today's bonsai, which grows with every word you type by hand",
+    "cmd.timelapse": "Bonsai: Time-Lapse",
+    "cmd.timelapse_desc": "Watch today's tree grow from seed to full size in a few seconds, then return to where you are",
+    "cmd.replant": "Bonsai: Replant",
+    "cmd.replant_desc": "Plant a different seed for today (your progress is kept; the tree takes a new shape)",
+    "cmd.goal": "Bonsai: Set Daily Goal",
+    "cmd.goal_desc": "How many words typed by hand grow the tree to full size and make it bloom",
+    "cmd.garden": "Bonsai: Garden",
+    "cmd.garden_desc": "Your last two weeks of trees, one glyph per day",
+    "statusbar.label": "Bonsai: today's growth",
+    "panel.title": "bonsai",
+    "panel.bloomed": "✿ in bloom",
+    "panel.lapse": "time-lapse…",
+    "panel.words": "%{n}/%{goal} words",
+    "prompt.goal": "Daily goal (words typed by hand): ",
+    "status.opened": "Bonsai: today's tree is %{pct}% grown. Every word you type by hand helps it grow.",
+    "status.closed": "Bonsai: panel hidden (the tree keeps growing while you write)",
+    "status.milestone": "Bonsai: %{pct}% grown",
+    "status.bloom": "Bonsai: 🌸 in bloom! %{n} words by hand today.",
+    "status.replanted": "Bonsai: replanted — same progress, new shape",
+    "status.lapse": "Bonsai: time-lapse of today's tree…",
+    "status.lapse_done": "Bonsai: back to today — %{pct}% grown",
+    "status.goal": "Bonsai: daily goal set to %{n} words (%{pct}% grown)",
+    "status.bad_goal": "Bonsai: the goal must be a whole number of words, 1–100000",
+    "status.garden": "Bonsai garden %{strip}  ·  %{words} words by hand, %{blooms} in bloom (last %{days} days)",
+    "status.garden_empty": "Bonsai: your garden is empty — start typing to plant today's tree"
+  }
+}
