@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "fences",
+  "version": "0.1.0",
+  "description": "Fence off code agents must not touch: boxed in the editor, followed as code moves, flagged the moment an agent breaches it, restorable in one command, and enforced by a Claude Code hook",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["agents", "ai", "guardrails", "protect", "lock", "review", "claude", "agents-md"],
+  "fresh": {
+    "min_version": "0.5.0",
+    "entry": "fences.ts"
+  }
+}
