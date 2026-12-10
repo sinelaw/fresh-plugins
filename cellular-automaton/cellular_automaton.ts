@@ -498,7 +498,9 @@ function stepSnow(r: Run): boolean {
     if (!landed && Math.floor(f.y) < r.h) alive.push(f);
   }
   r.flakes = alive;
-  for (let x = 0; x < r.w; x++) if (g[0][x].ch === " ") return true;
+  // Done once the top row has nowhere left for snow to settle. Gaps between
+  // the letters of a word never fill, so they don't count.
+  for (let x = 0; x < r.w; x++) if (isOpen(r, x, 0)) return true;
   return false;
 }
 
