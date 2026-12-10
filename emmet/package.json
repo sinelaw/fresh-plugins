@@ -16,7 +16,7 @@
     "productivity"
   ],
   "fresh": {
-    "min_version": "0.1.0",
+    "min_version": "0.2.24",
     "plugins": [
       {
         "entry": "plugins/emmet.ts"
