@@ -325,11 +325,11 @@ function put(g: Cell[][], x: number, y: number, s: string, fg: RGB | string | nu
 function drawPot(g: Cell[][], top: number, w: number, frac: number): void {
   const pw = Math.min(w - 4, 30);
   const x0 = Math.floor((w - pw) / 2);
-  // soil and a little moss, mounded where the trunk stands
-  let soil = "";
-  for (let i = 0; i < pw - 2; i++) soil += i % 7 === 3 && frac > 0 ? "," : "▁";
-  put(g, x0 + 1, top, soil, SOIL);
-  for (let i = 0; i < pw - 2; i++) if (i % 7 === 3 && frac > 0) put(g, x0 + 1 + i, top, ",", MOSS);
+  // soil, with a little moss once something is growing
+  for (let i = 0; i < pw - 2; i++) {
+    const moss = frac > 0 && (i * 5 + 3) % 7 < 2;
+    put(g, x0 + 1 + i, top, "▄", moss ? MOSS : SOIL);
+  }
   put(g, x0, top + 1, "▐" + "▀".repeat(pw - 2) + "▌", POT_RIM);
   put(g, x0 + 1, top + 2, "▜" + "█".repeat(pw - 4) + "▛", POT_BODY);
   put(g, x0 + 2, top + 3, "▀" + " ".repeat(pw - 6) + "▀", POT_SHADOW);
@@ -351,10 +351,10 @@ function render(p: Panel): TextPropertyEntry[] {
   const g = blank(w, p.h);
   // header
   const g0 = goal();
-  const title = p.lapse !== null ? t("panel.lapse") : bloom ? t("panel.bloomed") : t("panel.title");
+  const growing = p.lapse !== null && p.lapse < p.plan.length;
+  const title = growing ? t("panel.lapse") : bloom ? t("panel.bloomed") : t("panel.title");
   put(g, 1, 0, title, bloom ? BLOSSOM[2] : LEAF[2], true);
-  const date = dayKey;
-  put(g, Math.max(1, w - date.length - 1), 0, date, DIM);
+  put(g, Math.max(1, w - dayKey.length - 1), 0, dayKey, DIM);
   const bw = Math.max(6, Math.min(20, w - 22));
   put(g, 1, 1, bar(frac, bw), bloom ? BLOSSOM[0] : LEAF[0]);
   const words = t("panel.words", { n: String(day.words), goal: String(g0) });
@@ -393,7 +393,6 @@ function render(p: Panel): TextPropertyEntry[] {
     let last = row.length;
     while (last > 0 && row[last - 1].ch === " ") last--;
     let text = "";
-    let col = 0;
     const overlays: InlineOverlay[] = [];
     let runStart = 0;
     for (let x = 0; x < last; x++) {
@@ -405,7 +404,6 @@ function render(p: Panel): TextPropertyEntry[] {
         if (c.fg) overlays.push({ start: runStart, end: x + 1, unit: "char", style: { fg: c.fg, bold: !!c.bold } });
         runStart = x + 1;
       }
-      col++;
     }
     entries.push({ text: text + "\n", inlineOverlays: overlays });
   }
@@ -558,8 +556,8 @@ function stepPetals(p: Panel): void {
   if (p.petalFrames > 0) {
     p.petalFrames--;
     const upTo = Math.max(0, Math.min(p.plan.length, p.shown));
-    for (let tries = 0; tries < 3; tries++) {
-      if (upTo === 0 || Math.random() > 0.45) continue;
+    for (let tries = 0; tries < 6; tries++) {
+      if (upTo === 0 || Math.random() > 0.5) continue;
       const s = p.plan[Math.floor(Math.random() * upTo)];
       if (s.kind !== "leaf" && s.kind !== "dying") continue;
       p.petals.push({
@@ -639,7 +637,7 @@ function onInsert(d: { buffer_id: number; text: string }): void {
       paint(true);
       shed(panel, 90);
     }
-  } else if (Math.floor(after * 10) > Math.floor(before * 10) && after < 1) {
+  } else if (Math.floor(after * 4) > Math.floor(before * 4) && after < 1) {
     editor.setStatus(t("status.milestone", { pct: String(Math.floor(after * 100)) }));
   }
   paint();

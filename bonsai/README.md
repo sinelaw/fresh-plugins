@@ -12,6 +12,10 @@ Think [Forest](https://www.forestapp.cc/) (grow a tree while you focus) meets
 [cbonsai](https://gitlab.com/jallbrit/cbonsai) (grow a bonsai in your
 terminal), living in a side panel next to your draft.
 
+![Halfway through today's words: the bonsai is filling in](screenshots/growing.png)
+
+![Goal reached: the tree blooms and sheds a few petals](screenshots/bloom.png)
+
 ## Install
 
 1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
