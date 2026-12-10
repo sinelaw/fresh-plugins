@@ -37,13 +37,14 @@ use the keybinding editor if you want an instant "I'm done for the day" key.
 
 - The animation covers the pane you were in when you ran the command, sized to
   its current viewport. Run it again after resizing to fill a new size.
-- Tabs are expanded to 4 columns. Double-width characters (CJK, emoji) are left
-  out of the animation, so columns stay aligned.
+- Double-width characters (CJK, emoji) are left out of the animation, so
+  columns stay aligned.
 - Make It Rain stops when everything has landed; Let It Snow stops when the
   pane is full of snow. Both leave the final picture on screen until you press
   a key.
 - Let It Snow uses Nerd Font snowflakes when **Nerd Font icons** is on in
   Settings (`editor.nerd_font_icons`), and plain Unicode flakes otherwise.
-- The line numbers are drawn the way your theme draws them, including themes
-  such as "quiet" that hide the `│` separator, so the text doesn't move when
-  the animation starts.
+- The animation starts from exactly what the editor drew (Fresh's
+  `editor.getRenderedRows()`, Fresh 0.5.12 or newer): wrapped lines, the
+  gutter with its fold and diagnostic markers, horizontal scrolling and your
+  theme's colours all match, so nothing moves when the animation starts.

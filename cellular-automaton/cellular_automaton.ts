@@ -11,9 +11,10 @@
 //   Game of Life   characters are cells; Conway's rules decide who lives
 //   Let It Snow    snow drifts down and piles up on top of your code
 //
-// Your file is never touched. The plugin copies what is visible into a
-// throwaway view in the same pane and animates that; q / Esc / Enter /
-// Space puts your buffer back exactly as it was.
+// Your file is never touched. The plugin copies the pane exactly as the
+// editor drew it (editor.getRenderedRows(): wrapped lines, gutter, colours
+// and all) into a throwaway view in the same pane and animates that; q /
+// Esc / Enter / Space puts your buffer back exactly as it was.
 
 const editor = getEditor();
 
@@ -46,6 +47,12 @@ interface FlakeKind {
 
 type Kind = "rain" | "life" | "snow";
 
+/** One row of the source pane's gutter, as text plus its colours. */
+interface GutterRow {
+  text: string;
+  overlays: InlineOverlay[];
+}
+
 interface Run {
   kind: Kind;
   splitId: number;
@@ -53,8 +60,8 @@ interface Run {
   viewBuffer: number;
   w: number;
   h: number;
-  vp: ViewportInfo; // the source pane's view when the animation started
-  gutter: string[]; // per row: a copy of the source pane's line-number gutter
+  pane: RenderedPane; // the source pane as drawn when the animation started
+  gutter: GutterRow[]; // per row: the source pane's gutter, cell for cell
   grid: Cell[][];
   flakes: Flake[];
   frame: number;
@@ -68,7 +75,6 @@ interface Run {
 let run: Run | null = null;
 let starting = false;
 
-const TAB_WIDTH = 4;
 const FRAME_MS: Record<Kind, number> = { rain: 45, life: 110, snow: 70 };
 // Settled snow, one eighth of a cell at a time.
 const SNOW_LEVELS = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
@@ -77,12 +83,7 @@ const SNOW_SHADE: RGB = [196, 212, 236]; // snow buried under more snow
 // The two ends of a drift, rounded off instead of square.
 const DRIFT_RISE = "◢";
 const DRIFT_FALL = "◣";
-// Theme key for gutter numbers. Joined at runtime so `fresh --cmd script check`
-// doesn't mistake the string for an `editor.*` API call.
-const LINE_NUMBER_FG = ["editor", "line_number_fg"].join(".");
 const LEDGE_CATCH = 0.6; // share of flakes a line of text catches
-const GUTTER_SEPARATOR = " │ "; // what Fresh draws after the line numbers…
-const GUTTER_PAD = " "; // …or, when the theme turns the separator off, this
 
 // Far flakes are small, dim and slow; near ones are big, bright and quick.
 const FLAKES_PLAIN: FlakeKind[] = [
@@ -102,76 +103,15 @@ const FLAKES_NERD: FlakeKind[] = [
 const t = (key: string, params?: Record<string, string>): string => editor.t(key, params);
 
 // --------------------------------------------------------------------------
-// Snapshot the visible text (with syntax colours) into a grid
+// The pane as the editor drew it
 // --------------------------------------------------------------------------
 
 function emptyCell(): Cell {
   return { ch: " ", fg: null, bold: false, snow: 0 };
 }
 
-function utf8Len(cp: number): number {
-  return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-}
-
-async function snapshot(bufferId: number, vp: ViewportInfo, w: number, h: number): Promise<Cell[][]> {
-  const len = editor.getBufferLength(bufferId);
-  const start = Math.max(0, Math.min(vp.topByte, len));
-  // Enough bytes for h lines of generous length; we cut to h lines below.
-  const end = Math.min(len, start + Math.max(4096, h * (vp.leftColumn + w + 1) * 4));
-  const text = start < end ? await editor.getBufferText(bufferId, start, end) : "";
-  let spans: TsHighlightSpan[] = [];
-  try {
-    if (start < end) spans = await editor.getHighlights(bufferId, start, end);
-  } catch (_e) {
-    spans = [];
-  }
-  spans.sort((a, b) => a.start - b.start);
-
-  const grid: Cell[][] = [];
-  let byte = start;
-  let spanIdx = 0;
-  const lines = text.split("\n");
-  for (let row = 0; row < h; row++) {
-    const cells: Cell[] = [];
-    for (let i = 0; i < w; i++) cells.push(emptyCell());
-    if (row < lines.length) {
-      const line = lines[row];
-      let col = 0;
-      for (const ch of line) {
-        const cp = ch.codePointAt(0) ?? 32;
-        const b = byte;
-        byte += utf8Len(cp);
-        if (ch === "\r") continue;
-        if (ch === "\t") {
-          col += TAB_WIDTH - (col % TAB_WIDTH);
-          continue;
-        }
-        const cw = cp < 0x7f ? 1 : editor.charWidth(cp);
-        if (cw <= 0) continue;
-        const x = col - vp.leftColumn;
-        col += cw;
-        if (cw !== 1 || x < 0 || x >= w || ch === " ") continue;
-        while (spanIdx < spans.length && spans[spanIdx].end <= b) spanIdx++;
-        let fg: RGB | null = null;
-        let bold = false;
-        for (let s = spanIdx; s < spans.length && spans[s].start <= b; s++) {
-          if (spans[s].end > b) {
-            fg = spans[s].color;
-            bold = spans[s].bold;
-          }
-        }
-        cells[x] = { ch, fg, bold, snow: 0 };
-      }
-      byte += 1; // the newline
-    }
-    grid.push(cells);
-  }
-  return grid;
-}
-
 interface ConfigView {
-  theme?: string;
-  editor?: { line_numbers?: boolean; nerd_font_icons?: boolean };
+  editor?: { nerd_font_icons?: boolean };
 }
 
 function config(): ConfigView {
@@ -179,42 +119,42 @@ function config(): ConfigView {
 }
 
 /**
- * Whether the active theme draws the `│` between the line numbers and the
- * text. Themes such as "quiet" turn it off (`chrome.gutter_separator`), and a
- * theme that `extends` another inherits the setting. Fresh's default is on.
+ * The text area of each row, one grid cell per screen column. Each
+ * animation moves single cells, so a double-width character (drawn across
+ * two columns) is left out rather than split in half.
  */
-function gutterSeparatorDrawn(): boolean {
-  let name = config().theme;
-  for (let hops = 0; name && hops < 8; hops++) {
-    const data = editor.getThemeData(name) as {
-      extends?: string;
-      chrome?: { gutter_separator?: boolean };
-    } | null;
-    if (!data) break;
-    const drawn = data.chrome?.gutter_separator;
-    if (typeof drawn === "boolean") return drawn;
-    name = data.extends;
-  }
-  return true;
+function gridFromPane(pane: RenderedPane): Cell[][] {
+  return pane.rows.map((row) => {
+    const cells = row.cells.slice(pane.gutterWidth);
+    return cells.map((c, x) => {
+      const wide = x + 1 < cells.length && cells[x + 1].ch === "";
+      if (c.ch === "" || c.ch === " " || wide) return emptyCell();
+      return { ch: c.ch, fg: c.fg, bold: c.bold, snow: 0 };
+    });
+  });
 }
 
-/**
- * Rebuild the gutter text the source pane shows for each row: the indicator
- * column, the line number right-aligned in max(digits + 1, 2) columns, then
- * the theme's separator (" │ ", or a single space when it has none).
- */
-async function gutterRows(vp: ViewportInfo): Promise<string[]> {
-  if (config().editor?.line_numbers === false) return [];
-  const total = Math.max(1, (await editor.getBufferLineCount()) ?? 1);
-  const width = Math.max(String(total).length + 1, 2);
-  const sep = gutterSeparatorDrawn() ? GUTTER_SEPARATOR : GUTTER_PAD;
-  const rows: string[] = [];
-  for (let row = 0; row < vp.height; row++) {
-    const n = vp.topLine === null ? null : vp.topLine + row + 1;
-    const label = n !== null && n <= total ? String(n) : "";
-    rows.push(" " + label.padStart(width) + sep);
-  }
-  return rows;
+/** The gutter of each row, copied cell for cell with its colours. */
+function gutterFromPane(pane: RenderedPane): GutterRow[] {
+  return pane.rows.map((row) => {
+    let text = "";
+    let len = 0; // in characters, the unit the overlays use
+    const overlays: InlineOverlay[] = [];
+    for (const c of row.cells.slice(0, pane.gutterWidth)) {
+      if (c.ch === "") continue; // second half of a double-width character
+      text += c.ch;
+      len++;
+      if (!c.fg) continue;
+      const last = overlays[overlays.length - 1];
+      const fg = last?.style?.fg as RGB | undefined;
+      if (last && last.end === len - 1 && fg && fg[0] === c.fg[0] && fg[1] === c.fg[1] && fg[2] === c.fg[2] && last.style?.bold === c.bold) {
+        last.end = len;
+      } else {
+        overlays.push({ start: len - 1, end: len, unit: "char", style: { fg: c.fg, bold: c.bold } });
+      }
+    }
+    return { text, overlays };
+  });
 }
 
 // --------------------------------------------------------------------------
@@ -270,11 +210,10 @@ function render(r: Run): TextPropertyEntry[] {
     }
     let last = cells.length;
     while (last > 0 && cells[last - 1].ch === " ") last--;
-    const prefix = r.gutter[y] ?? "";
-    const off = prefix.length;
-    let text = prefix;
-    const overlays: InlineOverlay[] = [];
-    if (off > 0) overlays.push({ start: 0, end: off, unit: "char", style: { fg: LINE_NUMBER_FG } });
+    const gutter = r.gutter[y] ?? { text: "", overlays: [] };
+    const off = [...gutter.text].length;
+    let text = gutter.text;
+    const overlays: InlineOverlay[] = [...gutter.overlays];
     let runStart = 0;
     for (let x = 0; x < last; x++) {
       text += cells[x].ch;
@@ -575,17 +514,17 @@ async function start(kind: Kind): Promise<void> {
   try {
     const bufferId = prev ? prev.origBuffer : editor.getActiveBufferId();
     const splitId = prev ? prev.splitId : editor.getActiveSplitId();
-    const vp = prev ? prev.vp : editor.getViewport();
-    if (!vp || vp.width < 4 || vp.height < 2) {
+    // The pane exactly as drawn: the animation starts from the same picture,
+    // and the gutter stays put while the text comes alive.
+    const pane = prev ? prev.pane : await editor.getRenderedRows(splitId);
+    const w = pane ? pane.width - pane.gutterWidth : 0;
+    const h = pane ? pane.height : 0;
+    if (!pane || w < 4 || h < 2) {
       editor.setStatus(t("status.too_small"));
       return;
     }
-    // The viewport width includes the line-number gutter. Draw a static copy
-    // of it so the hand-over from your buffer to the animation is seamless.
-    const gutter = prev ? prev.gutter : await gutterRows(vp);
-    const w = Math.max(1, vp.width - (gutter[0] ?? "").length);
-    const h = vp.height;
-    const grid = await snapshot(bufferId, vp, w, h);
+    const gutter = gutterFromPane(pane);
+    const grid = gridFromPane(pane);
     const hasText = grid.some((row) => row.some((c) => c.ch !== " "));
     if (!hasText && kind !== "snow") {
       editor.setStatus(t("status.nothing"));
@@ -610,7 +549,7 @@ async function start(kind: Kind): Promise<void> {
       viewBuffer: res.bufferId,
       w,
       h,
-      vp,
+      pane,
       gutter,
       grid,
       flakes: [],
