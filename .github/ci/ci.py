@@ -16,7 +16,7 @@ Subcommands:
              and flags `editor.*` calls the installed Fresh does not have.
              Needs `install` to have run first (it writes the API types).
   typecheck  Runs `tsc` on every plugin against the installed Fresh's
-             declarations. Advisory: prints warnings, never fails.
+             declarations (strict: any type error fails).
 
 Requires Python 3.9+, plus jsonschema and PyYAML for `static`.
 
@@ -61,13 +61,14 @@ warnings: list[str] = []
 # --------------------------------------------------------------------------- #
 
 
-def fail(path: Path | str, msg: str) -> None:
+def fail(path: Path | str, msg: str, line: int | None = None) -> None:
     rel = _rel(path)
-    failures.append(f"{rel}: {msg}")
+    failures.append(f"{rel}{':' + str(line) if line else ''}: {msg}")
     if GITHUB:
-        print(f"::error file={rel}::{msg}")
+        loc = f",line={line}" if line else ""
+        print(f"::error file={rel}{loc}::{msg}")
     else:
-        print(f"  FAIL {rel}: {msg}")
+        print(f"  FAIL {rel}{':' + str(line) if line else ''}: {msg}")
 
 
 def warn(path: Path | str, msg: str, line: int | None = None) -> None:
@@ -576,7 +577,7 @@ def cmd_api_check(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- #
-# typecheck (advisory)
+# typecheck
 # --------------------------------------------------------------------------- #
 
 TSC_LINE = re.compile(r"^(?P<file>[^(]+)\((?P<line>\d+),(?P<col>\d+)\): error (?P<code>TS\d+): (?P<msg>.*)$")
@@ -589,12 +590,11 @@ def cmd_typecheck(args: argparse.Namespace) -> int:
     if (types / "plugins.d.ts").exists():
         decls.append(str(types / "plugins.d.ts"))
     if not Path(decls[0]).exists():
-        warn("typecheck", "no API declarations in the sandbox; run `ci.py install` first")
-        return 0
+        fail("typecheck", "no API declarations in the sandbox; run `ci.py install` first")
+        return finish()
 
     tsc = shutil.which(args.tsc) or args.tsc
-    group("tsc against the installed Fresh's fresh.d.ts (advisory)")
-    total = 0
+    group("tsc against the installed Fresh's fresh.d.ts")
     for pkg in discover():
         for entry in pkg.plugin_entries():
             if not entry.is_file() or entry.suffix != ".ts":
@@ -609,15 +609,16 @@ def cmd_typecheck(args: argparse.Namespace) -> int:
             errors = 0
             for line in result.stdout.splitlines():
                 m = TSC_LINE.match(line)
-                if m and not m["file"].startswith(str(types)):
+                if m:
                     errors += 1
-                    warn(m["file"], f"{m['code']}: {m['msg']}", line=int(m["line"]))
-            total += errors
-            if errors == 0:
+                    fail(m["file"], f"{m['code']}: {m['msg']}", line=int(m["line"]))
+            if result.returncode != 0 and errors == 0:
+                print((result.stdout + result.stderr).strip())
+                fail(entry, f"tsc exited with status {result.returncode}")
+            elif errors == 0:
                 ok(_rel(entry))
     endgroup()
-    print(f"\n{total} type error(s) (advisory, not failing the build)")
-    return 0
+    return finish()
 
 
 # --------------------------------------------------------------------------- #

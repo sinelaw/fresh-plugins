@@ -105,7 +105,7 @@ jobs:
       - name: Check plugins against the editor API (fresh --cmd script check)
         if: ${{ !cancelled() }}
         run: python3 .github/ci/ci.py api-check --home "$SANDBOX"
-      - name: Type-check plugins against fresh.d.ts (advisory)
+      - name: Type-check plugins against fresh.d.ts (tsc)
         if: ${{ !cancelled() }}
         run: |
           npm install --silent --no-save --prefix "$RUNNER_TEMP/ts" typescript@5
