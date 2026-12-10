@@ -2,20 +2,21 @@
 
 Syntax highlighting and language support for Solidity smart contracts.
 
+## Install
+
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
+
+   ```
+   https://github.com/sinelaw/fresh-plugins#languages/solidity
+   ```
+
 ## Features
 
 - Syntax highlighting for `.sol` files
 - Line and block comments (`//`, `/* */`)
 - NatSpec documentation support
 - LSP integration with `solidity-ls`
-
-## Installation
-
-```
-:pkg install https://github.com/sinelaw/fresh-plugins#languages/solidity
-```
-
-Or via the package manager UI (`:pkg list`).
 
 ## LSP Setup
 

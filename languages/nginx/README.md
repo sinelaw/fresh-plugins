@@ -4,14 +4,15 @@ Syntax highlighting for Nginx configuration files in Fresh. No editor rebuild is
 
 Directives, contexts, variables, strings, regular expressions, addresses, values, and comments.
 
-## Installation
+## Install
 
-1. Open the command palette with `Ctrl+P` and type `>`.
-2. Select **Package: Install from URL**.
-3. Enter `https://github.com/sinelaw/fresh-plugins#languages/nginx`.
-4. Restart Fresh if the new grammar is not available.
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
 
-For local development, enter the absolute path to this directory instead of the URL.
+   ```
+   https://github.com/sinelaw/fresh-plugins#languages/nginx
+   ```
+
 Select **Nginx** with **Set Language** to use the grammar in an open buffer.
 
 ## File detection

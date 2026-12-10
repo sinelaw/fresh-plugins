@@ -14,6 +14,15 @@ that a deliberate, visible act inside the editor instead of a pile of
 copy-paste, and it never writes a word for you: the bundle is exactly the text
 you picked plus the notes you wrote.
 
+## Install
+
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
+
+   ```
+   https://github.com/sinelaw/fresh-plugins#context-basket
+   ```
+
 ## What it does
 
 - **Pins files and line ranges.** Select lines and run *Add Selection* (with no
@@ -100,8 +109,3 @@ Basket**.
   copy uses Fresh's clipboard (system clipboard and OSC 52, as configured).
 - The basket is stored with Fresh's plugin state (`stateSet`), keyed by the
   working directory, so it never adds files to your repository.
-
-## Install
-
-From Fresh: **Package: Install from URL** →
-`https://github.com/sinelaw/fresh-plugins#context-basket`.

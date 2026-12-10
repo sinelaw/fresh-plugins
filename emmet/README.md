@@ -2,6 +2,19 @@
 
 Emmet abbreviation expansion for HTML, CSS, JSX, and more - dramatically speed up your markup writing.
 
+## Install
+
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
+
+   ```
+   https://github.com/sinelaw/fresh-plugins#emmet
+   ```
+3. The first time you expand an abbreviation, choose **Install now**. This needs
+   [Node.js](https://nodejs.org/): it installs the Emmet library
+   (`@emmetio/expand-abbreviation`, with npm) into Fresh's data directory
+   (`~/.local/share/fresh/emmet` on Linux), where it stays across plugin updates.
+
 ## Features
 
 - **HTML/XML Expansion**: Quickly generate complex nested structures
@@ -9,36 +22,6 @@ Emmet abbreviation expansion for HTML, CSS, JSX, and more - dramatically speed u
 - **Multi-file Support**: Works with HTML, CSS, JS, JSX, TSX, Vue, Svelte, and more
 - **Smart Detection**: Auto-detects context (HTML vs CSS)
 - **Standard Syntax**: Uses familiar Emmet abbreviation syntax
-
-## Installation
-
-### Prerequisites
-
-This plugin requires Node.js to be installed on your system.
-
-On first use, the plugin offers to install the Emmet expansion library (`@emmetio/expand-abbreviation`, with npm) into its own folder in Fresh's data directory (`~/.local/share/fresh/emmet` on Linux). It stays there across updates of the plugin.
-
-### Via Package Manager
-
-1. Open Fresh
-2. Press `Ctrl+P` to open command palette
-3. Search for `pkg: Install from URL`
-4. Enter: `https://github.com/sinelaw/fresh-plugins#emmet`
-5. Restart Fresh
-6. On first use, click "Install now" when prompted to install the Emmet library
-
-### Manual Installation
-
-1. Install the plugin:
-
-```bash
-cd ~/.config/fresh/bundles/packages
-git clone https://github.com/sinelaw/fresh-plugins
-ln -s fresh-plugins/emmet emmet
-```
-
-2. Restart Fresh
-3. On first use, click "Install now" when prompted to install the Emmet library
 
 ## Usage
 

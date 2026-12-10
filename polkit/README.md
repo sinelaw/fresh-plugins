@@ -2,14 +2,16 @@
 
 Use Fresh's JavaScript grammar for polkit `.rules` files.
 
-## Installation
+## Install
 
-1. Open the command palette with `Ctrl+P` and type `>`.
-2. Select **Package: Install from https://github.com/sinelaw/fresh-plugins#polkit**.
-3. Enter `https://github.com/sinelaw/fresh-plugins#polkit`.
-4. Restart Fresh to load the package.
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
 
-For local development, enter the absolute path to this package directory.
+   ```
+   https://github.com/sinelaw/fresh-plugins#polkit
+   ```
+
+## Detection
 
 The plugin detects files immediately inside `polkit-1/rules.d/` whose names end
 in `.rules`. This includes `/etc/polkit-1/rules.d/` and

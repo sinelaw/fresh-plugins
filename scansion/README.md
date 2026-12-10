@@ -25,6 +25,15 @@ vowel and what follows it. Counts are approximate — trust your ear.
 
 ![A notebook of drafts: a haiku, a quatrain with one limping line, a limerick](screenshots/drafts.png)
 
+## Install
+
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
+
+   ```
+   https://github.com/sinelaw/fresh-plugins#scansion
+   ```
+
 ## Usage
 
 Scansion turns itself on for files ending in `.poem`, `.poems`, `.verse`,

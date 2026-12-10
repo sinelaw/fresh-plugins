@@ -4,14 +4,15 @@ Syntax highlighting for `.dune` files in Fresh. No editor rebuild is required.
 
 Stanzas, fields, actions, variables, comments, strings, and atoms.
 
-## Installation
+## Install
 
-1. Open the command palette with `Ctrl+P` and type `>`.
-2. Select **Package: Install from URL**.
-3. Enter `https://github.com/sinelaw/fresh-plugins#languages/dune`.
-4. Restart Fresh if the new grammar is not available.
+1. In Fresh, press `Ctrl+P` and run **Package: Install from URL**.
+2. Paste this URL and press `Enter`:
 
-For local development, enter the absolute path to this directory instead of the URL.
+   ```
+   https://github.com/sinelaw/fresh-plugins#languages/dune
+   ```
+
 Select **Dune** with **Set Language** to use the grammar in an open buffer.
 
 ## File detection
