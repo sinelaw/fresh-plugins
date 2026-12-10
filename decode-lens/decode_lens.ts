@@ -434,7 +434,9 @@ const DETECTORS: Detector[] = [
     boundary: /[A-Za-z0-9_.]/,
   },
   {
-    re: /(?:\\u\{[0-9a-fA-F]{1,6}\}|\\u[0-9a-fA-F]{4})(?:[^\\"'\s]{0,3}(?:\\u\{[0-9a-fA-F]{1,6}\}|\\u[0-9a-fA-F]{4}))*/g,
+    // The whole word-run around the escapes, so `café à la crème`
+    // reads back as one string rather than three lone letters.
+    re: /\w*(?:\\u\{[0-9a-fA-F]{1,6}\}|\\u[0-9a-fA-F]{4})(?:[^"'`\\\n]{0,16}?(?:\\u\{[0-9a-fA-F]{1,6}\}|\\u[0-9a-fA-F]{4}))*\w*/g,
     decode: (m) => decodeUnicodeEscapes(m[0]),
     boundary: /$^/,
   },
@@ -446,7 +448,8 @@ const DETECTORS: Detector[] = [
   {
     re: /[A-Za-z0-9+/]{12,}={0,2}|[A-Za-z0-9_-]{16,}/g,
     decode: (m) => decodeBase64(m[0]),
-    boundary: /[A-Za-z0-9+/=_-]/,
+    // `=` may precede a value (`payload=SGVs…`); trailing `=` is consumed.
+    boundary: /[A-Za-z0-9+/_-]/,
   },
 ];
 
@@ -494,14 +497,22 @@ function drawLine(bufferId: number, byteStart: number, byteEnd: number, content:
   editor.clearVirtualTextsInRange(bufferId, VT_PREFIX, byteStart, byteEnd + 1);
   if (!enabled) return;
   for (const f of scanLine(content)) {
-    const anchor = byteStart + byteOffset(content, f.end);
+    // Hang the note after the token's closing quote and separator, so
+    // `"id": "0193…",` reads as `"id": "0193…", ▸ UUIDv7 …` instead of
+    // splitting the string or the punctuation.
+    let e = f.end;
+    if (e < content.length && "\"'`".includes(content[e])) e++;
+    if (e < content.length && ",;".includes(content[e])) e++;
+    const anchor = byteStart + byteOffset(content, e);
     editor.addVirtualTextStyled(
       bufferId,
       VT_PREFIX + bufferId + ":" + anchor,
       anchor,
-      " ▸ " + truncate(f.lens, MAX_LENS_CHARS),
+      // Mid-line the note needs its own gap; at end of line the editor's
+      // inlay padding already provides one.
+      (e < content.length ? " ▸ " : "▸ ") + truncate(f.lens, MAX_LENS_CHARS),
       { fg: COLORS[f.kind], italic: true },
-      false,
+      true, // before the character at `anchor` (the newline at end of line)
     );
   }
 }
@@ -524,6 +535,7 @@ function redrawAll(): void {
 // ─── Inspect panel ──────────────────────────────────────────────────────────
 
 let panelBufferId: number | null = null;
+let panelSplitId: number | null = null;
 
 /** Read the cursor's line and return it with the cursor's UTF-16 column. */
 async function cursorLine(): Promise<{ text: string; col: number } | null> {
@@ -614,19 +626,24 @@ registerHandler("decode_lens_inspect", async () => {
       entries,
     });
     panelBufferId = res.bufferId;
+    panelSplitId = res.splitId;
   }
   editor.setStatus(editor.t("status.inspecting", { what: f.title }));
 });
 
 registerHandler("decode_lens_close_panel", () => {
-  if (panelBufferId !== null) {
-    editor.closeBuffer(panelBufferId, true);
-    panelBufferId = null;
-  }
+  // Close the pane first so focus falls back to the file, then the buffer.
+  if (panelSplitId !== null) editor.closeSplit(panelSplitId);
+  if (panelBufferId !== null) editor.closeBuffer(panelBufferId, true);
+  panelBufferId = null;
+  panelSplitId = null;
 });
 
 editor.on("buffer_closed", (data) => {
-  if (data.buffer_id === panelBufferId) panelBufferId = null;
+  if (data.buffer_id === panelBufferId) {
+    panelBufferId = null;
+    panelSplitId = null;
+  }
 });
 
 registerHandler("decode_lens_copy", async () => {
