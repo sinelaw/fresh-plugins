@@ -510,7 +510,7 @@ function drawLine(bufferId: number, byteStart: number, byteEnd: number, content:
       anchor,
       // Mid-line the note needs its own gap; at end of line the editor's
       // inlay padding already provides one.
-      (e < content.length ? " ▸ " : "▸ ") + truncate(f.lens, MAX_LENS_CHARS),
+      (e < content.replace(/\r?\n$/, "").length ? " ▸ " : "▸ ") + truncate(f.lens, MAX_LENS_CHARS),
       { fg: COLORS[f.kind], italic: true },
       true, // before the character at `anchor` (the newline at end of line)
     );
