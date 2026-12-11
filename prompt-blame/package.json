@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "prompt-blame",
+  "version": "0.1.0",
+  "description": "git blame, but the answer is the prompt: see which of your agent prompts wrote each line, what the agent said, and what else it changed",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["ai", "agents", "provenance", "blame", "claude-code", "codex", "review", "transcripts"],
+  "fresh": {
+    "min_version": "0.5.10",
+    "entry": "prompt_blame.ts"
+  }
+}
