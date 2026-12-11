@@ -3568,11 +3568,6 @@ type AuthorityPayload = {
 	terminal_wrapper: AuthorityTerminalWrapper;
 	display_label?: string;
 	/**
-	* What a terminal's tab calls where this authority's shells run, shorter
-	* than `display_label` (a dev container's `name`). Omitted: the label.
-	*/
-	place_name?: string;
-	/**
 	* Optional host↔remote workspace path mapping. The dev-container
 	* authority sets both roots (editor.getCwd() on host;
 	* remoteWorkspaceFolder on container) so LSP URIs translate at the
@@ -4103,18 +4098,6 @@ type LanguagePackConfig = {
 	* not compile is refused with an error naming it.
 	*/
 	editRules?: Array<EditRule>;
-	/**
-	* File extensions that open in this language (e.g. `["toml"]`), as a
-	* language pack's grammar claims them. The registered config replaces
-	* the language's whole entry, so a pack passes these again, or its
-	* files stop being detected as this language.
-	*/
-	extensions?: Array<string>;
-	/**
-	* Exact file names or path globs that open in this language
-	* (e.g. `["nginx.conf"]`).
-	*/
-	filenames?: Array<string>;
 };
 /**
 * One hunk from `computeLineDiff`: a maximal run of differing lines.
@@ -7303,11 +7286,8 @@ interface EditorAPI {
 	*/
 	reloadGrammars(): Promise<void>;
 	/**
-	* Get the directory where this plugin's files are stored: for an
-	* installed package's plugin, the package's folder (a bundle's, for a
-	* plugin in a bundle); for a plugin file outside any package, the
-	* folder it is in. A plugin not loaded from a file (from a buffer)
-	* gets `<plugins_dir>/packages/<plugin_name>/`.
+	* Get the directory where this plugin's files are stored.
+	* For package plugins this is `<plugins_dir>/packages/<plugin_name>/`.
 	*/
 	getPluginDir(): string;
 	/**
@@ -8034,29 +8014,6 @@ interface EditorAPI {
 	* @param rows - Rows of room for the picture
 	*/
 	captureProgramImage(command: string, args: string[], cols: number, rows: number): Promise<{
-		handle: number;
-		cols: number;
-		rows: number;
-	}>;
-	/**
-	* Read a PNG file as a picture, to show in a buffer with
-	* `placeProgramImage`, without running a program to draw it: for a
-	* tool that writes its drawing as a PNG (a formula typeset by TeX, a
-	* graph laid out by Graphviz).
-	* 
-	* Resolves with a handle to the picture, as `captureProgramImage`'s, and
-	* its size in cells, at most `cols` × `rows`: its own pixel size at the
-	* cell size of the terminal Fresh runs in when that fits, else scaled
-	* down to fit, keeping its aspect. It is drawn as kitty graphics, sixel
-	* or colored half blocks, whichever that terminal can show. Rejects with
-	* why there is none: the file can't be read, is too large, or is not a
-	* PNG, or the terminal shows no images (`terminal.graphics`).
-	* 
-	* @param path - The PNG file, on this computer
-	* @param cols - Columns of room for the picture
-	* @param rows - Rows of room for the picture
-	*/
-	loadImageFile(path: string, cols: number, rows: number): Promise<{
 		handle: number;
 		cols: number;
 		rows: number;
@@ -9389,12 +9346,11 @@ interface EditorAPI {
 	* folder — or, when that folder no longer exists, in the folder
 	* the editor itself was started in.
 	* 
-	* Optional 4th argument `stderrTo: string` appends the child's stderr
-	* to the named file on this computer (created if missing) as it
-	* arrives, instead of collecting it: a log the user can watch while
-	* the process runs, after anything the plugin wrote there first.
+	* Optional 4th argument `stderrTo: string` writes the child's stderr
+	* into the named file on this computer as it arrives, instead of
+	* collecting it: a log the user can watch while the process runs.
 	* The resolved `SpawnResult.stderr` is empty in that case, unless the
-	* file could not be opened.
+	* file could not be created.
 	*/
 	spawnHostProcess(command: string, args: string[], cwd?: string, stderrTo?: string): ProcessHandle<SpawnResult>;
 	/**
@@ -9854,12 +9810,9 @@ interface EditorAPI {
 	*/
 	getCurrentLocale(): string;
 	/**
-	* Load a plugin from a file path (async). `packageDir` is the folder
-	* of the installed package the file is an entry of, which the
-	* plugin's `getPluginDir()` then answers with; without it, the folder
-	* the file is in.
+	* Load a plugin from a file path (async)
 	*/
-	loadPlugin(path: string, packageDir?: string): Promise<boolean>;
+	loadPlugin(path: string): Promise<boolean>;
 	/**
 	* Unload a plugin by name (async)
 	*/

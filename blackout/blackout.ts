@@ -23,15 +23,18 @@ const NS = "blackout";
 const MODE = "blackout";
 const STATE_NS = "blackout";
 const MAX_CHARS = 400_000;
-const MAX_LINES = 20_000;
+const MAX_LINES = 10_000;
+/** How far a remembered word may have drifted and still be found. */
+const REANCHOR_BYTES = 4000;
 
 type Ink = "marker" | "redact" | "erasure";
 const INKS: Ink[] = ["marker", "redact", "erasure"];
 
 /** What the ink looks like for each style. */
 const INK_STYLE: Record<Ink, { ch: string; fg: RGB | null }> = {
-  // Felt-tip marker: dense black bars that read as ink on a dark terminal.
-  marker: { ch: "█", fg: [8, 8, 10] },
+  // Felt-tip marker: dense charcoal bars. Not pure black, so the ink still
+  // reads on a black terminal background (and on a light theme, too).
+  marker: { ch: "█", fg: [46, 46, 52] },
   // Government redaction: grey bars, like a declassified memo.
   redact: { ch: "█", fg: [92, 96, 106] },
   // Erasure: the words are simply gone; only white space remains.
@@ -41,7 +44,6 @@ const INK_STYLE: Record<Ink, { ch: string; fg: RGB | null }> = {
 /** Kept words sit on a scrap of paper so they shine through the ink. */
 const PAPER_BG: RGB = [238, 230, 206];
 const PAPER_FG: RGB = [22, 20, 18];
-const DIM: RGB = [118, 122, 134];
 const ERASURE_FG: RGB = [250, 246, 232];
 
 interface Word {
@@ -89,6 +91,8 @@ try {
 } catch (_e) {
   WORD_CHAR = /[A-Za-z0-9À-ɏͰ-ϿЀ-ӿ]/;
 }
+/** Scripts written without spaces: every character is its own word. */
+const SOLO_CHAR = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
 /** Apostrophes and hyphens join a word only between two word characters. */
 const JOINERS = new Set(["'", "’", "-"]);
 
@@ -127,6 +131,13 @@ function scan(text: string): Page {
       lines.push({ s: lineS, e: cb, cs: lineCs, ce: i });
       lineS = cb + 1;
       lineCs = i + 1;
+      continue;
+    }
+    if (SOLO_CHAR.test(c)) {
+      closeWord(k);
+      wS = cb;
+      wCs = i;
+      closeWord(k + 1);
       continue;
     }
     const w = WORD_CHAR.test(c) || (JOINERS.has(c) && wS >= 0 && isWord(k + 1));
@@ -184,8 +195,18 @@ function keptSet(buf: number, page: Page): Set<number> {
   return kept;
 }
 
+/** State keys must be one path component: hash the file's path. */
 function stateKey(path: string): string {
-  return path || "";
+  const fnv = (str: string): string => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(36);
+  };
+  const name = editor.pathBasename(path).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40);
+  return "p" + fnv(path) + fnv(path.split("").reverse().join("")) + "_" + name;
 }
 
 function persist(buf: number, page: Page, kept: Set<number>, st: BufState) {
@@ -208,11 +229,31 @@ function restore(buf: number, page: Page, st: BufState): number {
   try {
     const data = JSON.parse(raw) as { ink?: Ink; words?: [number, number, string][] };
     if (data.ink && INKS.includes(data.ink)) st.ink = data.ink;
-    for (const [s, e, word] of data.words ?? []) {
-      const wi = page.byStart.get(s);
-      const w = wi !== undefined ? page.words[wi] : null;
-      if (w && w.e === e && page.text.slice(w.cs, w.ce) === word) {
-        editor.createMarker(buf, "bo:" + st.seq++, s, e, null);
+    // Index the page's words by spelling so a kept word whose offset moved
+    // (the file was edited, or saved state came from an unsaved buffer)
+    // can be re-anchored to the nearest identical word.
+    const bySpelling = new Map<string, number[]>();
+    page.words.forEach((w, i) => {
+      const k = page.text.slice(w.cs, w.ce);
+      const arr = bySpelling.get(k);
+      if (arr) arr.push(i);
+      else bySpelling.set(k, [i]);
+    });
+    const taken = new Set<number>();
+    for (const [s, _e, word] of data.words ?? []) {
+      let best = -1;
+      let bestD = REANCHOR_BYTES + 1;
+      for (const i of bySpelling.get(word) ?? []) {
+        const d = Math.abs(page.words[i].s - s);
+        if (d < bestD && !taken.has(i)) {
+          best = i;
+          bestD = d;
+        }
+      }
+      if (best >= 0) {
+        taken.add(best);
+        const w = page.words[best];
+        editor.createMarker(buf, "bo:" + st.seq++, w.s, w.e, null);
       } else lost++;
     }
   } catch (_e) {
@@ -237,9 +278,17 @@ function inkFor(st: BufState, text: string): { rep: string; fg: RGB | null } {
   return { rep: style.ch.repeat(width), fg: style.fg };
 }
 
-function render(buf: number, page: Page, kept: Set<number>, st: BufState) {
-  editor.clearConcealNamespace(buf, NS);
-  editor.clearNamespace(buf, NS);
+/** Draw the ink. With `only`, redraw just that line (a keep or an unkeep
+ *  touches one line; redrawing a whole novel per keystroke would crawl). */
+function render(buf: number, page: Page, kept: Set<number>, st: BufState, only?: number) {
+  if (only === undefined) {
+    editor.clearConcealNamespace(buf, NS);
+    editor.clearNamespace(buf, NS);
+  } else {
+    const ln = page.lines[only];
+    editor.clearConcealsInRangeForNamespace(buf, NS, ln.s, ln.e + 1);
+    editor.clearOverlaysInRangeForNamespace(buf, NS, ln.s, ln.e + 1);
+  }
   if (!st.active) return;
 
   // Group kept words by line.
@@ -252,7 +301,9 @@ function render(buf: number, page: Page, kept: Set<number>, st: BufState) {
   }
 
   const total = page.lines.length;
-  for (let li = 0; li < total; li++) {
+  const from = only ?? 0;
+  const to = only !== undefined ? only + 1 : total;
+  for (let li = from; li < to; li++) {
     const line = page.lines[li];
     if (line.e <= line.s) continue;
     // The torch: a line's ink lifts while the cursor is on it (including
@@ -270,28 +321,44 @@ function render(buf: number, page: Page, kept: Set<number>, st: BufState) {
 
     for (const g of gaps) {
       const slice = page.text.slice(g.cs, g.ce);
+      // Plain spaces between two kept words stay on the paper, so a
+      // phrase reads as one torn strip rather than separate scraps.
+      const between = g.s > line.s && g.e < line.e && /^[ \t]+$/.test(slice);
+      if (between && kept.size > 0 && isKeptStart(page, kept, g.e) && isKeptEnd(page, kept, g.s)) {
+        if (st.ink !== "erasure") editor.addOverlay(buf, NS, g.s, g.e, { bg: PAPER_BG });
+        continue;
+      }
       const { rep, fg } = inkFor(st, slice);
       const overlays = fg && rep.length > 0
-        ? [{ start: 0, end: utf8Bytes(rep), fg }]
+        ? [{ start: 0, end: utf8Bytes(rep), fg, bold: false, italic: false, underline: false }]
         : null;
       if (st.preview) {
         editor.addConceal(buf, NS, g.s, g.e, rep, null, null, null, false, overlays);
       } else {
         editor.addConceal(buf, NS, g.s, g.e, rep, "unless-cursor-in", line.s, scopeEnd, false, overlays);
-        // Under the torch, the words you have not chosen fade back.
-        editor.addOverlay(buf, NS, g.s, g.e, { fg: DIM, italic: false });
       }
     }
   }
 
   for (const wi of kept) {
     const w = page.words[wi];
+    if (only !== undefined && w.line !== only) continue;
     if (st.ink === "erasure") {
       editor.addOverlay(buf, NS, w.s, w.e, { fg: ERASURE_FG, bold: true });
     } else {
       editor.addOverlay(buf, NS, w.s, w.e, { fg: PAPER_FG, bg: PAPER_BG, bold: true });
     }
   }
+}
+
+function isKeptStart(page: Page, kept: Set<number>, byte: number): boolean {
+  const wi = page.byStart.get(byte);
+  return wi !== undefined && kept.has(wi);
+}
+
+function isKeptEnd(page: Page, kept: Set<number>, byte: number): boolean {
+  const wi = wordAt(page, byte);
+  return wi >= 0 && page.words[wi].e === byte && kept.has(wi);
 }
 
 function utf8Bytes(s: string): number {
@@ -313,6 +380,7 @@ function poemOf(page: Page, kept: Set<number>): string {
   const out: string[] = [];
   let prevLine = -1;
   let cur: string[] = [];
+  let prevEnd = -1;
   const blankBetween = (a: number, b: number): boolean => {
     for (let l = a + 1; l < b; l++) {
       const ln = page.lines[l];
@@ -328,8 +396,11 @@ function poemOf(page: Page, kept: Set<number>): string {
       if (blankBetween(prevLine, w.line)) out.push("");
       cur = [];
     }
-    cur.push(word);
+    // Words that touch in the source (CJK characters) touch in the poem.
+    if (cur.length > 0 && w.s === prevEnd) cur[cur.length - 1] += word;
+    else cur.push(word);
     prevLine = w.line;
+    prevEnd = w.e;
   }
   if (cur.length > 0) out.push(cur.join(" "));
   return out.join("\n");
@@ -339,7 +410,14 @@ function poemOf(page: Page, kept: Set<number>): string {
 function inkedPage(page: Page, kept: Set<number>, st: BufState): string {
   const keptChars: [number, number][] = [...kept]
     .sort((a, b) => a - b)
-    .map((i) => [page.words[i].cs, page.words[i].ce]);
+    .map((i) => [page.words[i].cs, page.words[i].ce] as [number, number])
+    .reduce((acc: [number, number][], r) => {
+      // Join neighbours separated only by spaces, as on screen.
+      const last = acc[acc.length - 1];
+      if (last && /^[ \t]+$/.test(page.text.slice(last[1], r[0]))) last[1] = r[1];
+      else acc.push([r[0], r[1]]);
+      return acc;
+    }, []);
   const ch = INK_STYLE[st.ink].ch;
   let out = "";
   let k = 0;
@@ -358,16 +436,11 @@ function inkedPage(page: Page, kept: Set<number>, st: BufState): string {
 // ─── Status ─────────────────────────────────────────────────────────────────
 
 function status(page: Page, kept: Set<number>, st: BufState, lead?: string) {
-  const n = kept.size;
-  const total = page.words.length;
-  const pct = total > 0 ? ((n * 100) / total).toFixed(1) : "0";
   const parts = [
     lead ?? editor.t("status.title"),
-    editor.t("status.count", { n: String(n), total: String(total), pct }),
-    editor.t("ink." + st.ink),
+    editor.t("status.count", { n: String(kept.size), total: String(page.words.length) }),
   ];
   if (st.preview) parts.push(editor.t("status.preview"));
-  parts.push(editor.t("status.keys"));
   editor.setStatus(parts.join(" · "));
 }
 
@@ -411,6 +484,13 @@ async function current(): Promise<{ buf: number; page: Page; kept: Set<number>; 
   return { buf, page, kept: keptSet(buf, page), st };
 }
 
+/** Fold arrows and indent guides follow the hidden text, not the poem:
+ *  hide them on the page and give the user's settings back afterwards. */
+function chrome(buf: number, restore: boolean) {
+  editor.setFoldIndicators(buf, restore ? null : false);
+  editor.setIndentationGuide(buf, restore ? null : false);
+}
+
 async function toggle(): Promise<void> {
 
   const buf = editor.getActiveBufferId();
@@ -418,6 +498,7 @@ async function toggle(): Promise<void> {
   if (st.active) {
     const page = await readPage(buf);
     st.active = false;
+    chrome(buf, true);
     if (page) {
       const kept = keptSet(buf, page);
       persist(buf, page, kept, st);
@@ -440,6 +521,7 @@ async function toggle(): Promise<void> {
     return;
   }
   st.active = true;
+  chrome(buf, false);
   const lost = restore(buf, page, st);
   const kept = keptSet(buf, page);
   render(buf, page, kept, st);
@@ -471,7 +553,7 @@ registerHandler("blackout_keep", async () => {
     kept.add(wi);
     lead = editor.t("status.kept", { word });
   }
-  render(buf, page, kept, st);
+  render(buf, page, kept, st, w.line);
   persist(buf, page, kept, st);
   // Step to the next word so a run of keeps is just Space, Space, Space.
   if (wi + 1 < page.words.length && page.words[wi + 1].line === w.line && kept.has(wi)) {
@@ -585,6 +667,10 @@ registerHandler("blackout_clear", async () => {
   status(c.page, c.kept, c.st, editor.t("status.cleared", { n: String(n) }));
 });
 
+registerHandler("blackout_help", () => {
+  editor.setStatus(editor.t("status.keys"));
+});
+
 registerHandler("blackout_done", async () => {
   const buf = editor.getActiveBufferId();
   const st = states.get(buf);
@@ -609,6 +695,7 @@ editor.defineMode(MODE, [
   ["y", "blackout_copy"],
   ["e", "blackout_export"],
   ["X", "blackout_clear"],
+  ["?", "blackout_help"],
   ["q", "blackout_done"],
   ["Escape", "blackout_done"],
 ], true, false, true);
