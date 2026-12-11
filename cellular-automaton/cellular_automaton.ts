@@ -11,10 +11,12 @@
 //   Game of Life   characters are cells; Conway's rules decide who lives
 //   Let It Snow    snow drifts down and piles up on top of your code
 //
-// Your file is never touched. The plugin copies the pane exactly as the
-// editor drew it (editor.getRenderedRows(): wrapped lines, gutter, colours
-// and all) into a throwaway view in the same pane and animates that; q /
-// Esc / Enter / Space puts your buffer back exactly as it was.
+// It takes over the whole editor: every split on screen comes alive at
+// once, each in its own pane. Your files are never touched. The plugin
+// copies each pane exactly as the editor drew it (editor.getRenderedRows():
+// wrapped lines, gutter, colours and all) into a throwaway view in that
+// pane and animates that; q / Esc / Enter / Space puts every pane back
+// exactly as it was.
 
 const editor = getEditor();
 
@@ -53,6 +55,7 @@ interface GutterRow {
   overlays: InlineOverlay[];
 }
 
+/** One animated pane. */
 interface Run {
   kind: Kind;
   splitId: number;
@@ -66,13 +69,22 @@ interface Run {
   flakes: Flake[];
   frame: number;
   still: number; // frames in a row with nothing changing
-  timer: number | null;
   seen: Map<string, number>; // game of life: board hashes → frame seen
   flakeKinds: FlakeKind[]; // let it snow: picked once, by the Nerd Font setting
   finished: boolean;
 }
 
-let run: Run | null = null;
+/** The animation running across the editor: one Run per pane, one timer. */
+interface Show {
+  kind: Kind;
+  runs: Run[];
+  focus: number; // the split that had focus, which gets it back
+  timer: number | null;
+  frame: number;
+  finished: boolean;
+}
+
+let show: Show | null = null;
 let starting = false;
 
 const FRAME_MS: Record<Kind, number> = { rain: 45, life: 110, snow: 70 };
@@ -513,106 +525,166 @@ function stepSnow(r: Run): boolean {
 // Lifecycle
 // --------------------------------------------------------------------------
 
+/** A pane copied as drawn, ready to animate, or null if it can't be. */
+interface Source {
+  splitId: number;
+  bufferId: number;
+  pane: RenderedPane;
+}
+
+/**
+ * Every split on screen, exactly as drawn. The requests go out together, so
+ * they are answered from the same frame. A split that is hidden (behind a
+ * maximized one) or not drawn as text answers null and is left alone.
+ */
+async function visiblePanes(): Promise<Source[]> {
+  const splits = editor.listSplits();
+  const panes = await Promise.all(splits.map((s) => editor.getRenderedRows(s.splitId)));
+  const out: Source[] = [];
+  splits.forEach((s, i) => {
+    const pane = panes[i];
+    if (pane) out.push({ splitId: s.splitId, bufferId: s.bufferId as unknown as number, pane });
+  });
+  return out;
+}
+
 async function start(kind: Kind): Promise<void> {
   if (starting) return;
-  // Switching animations: the pane still shows the old animation, so start
-  // over from the buffer and view it replaced, not from the animation.
-  const prev = run;
+  // Switching animations: the panes still show the old animation, so start
+  // over from the panes and buffers it replaced, not from the animation.
+  const prev = show;
   if (prev) stop(false);
   starting = true;
   try {
-    const bufferId = prev ? prev.origBuffer : editor.getActiveBufferId();
-    const splitId = prev ? prev.splitId : editor.getActiveSplitId();
-    // The pane exactly as drawn: the animation starts from the same picture,
-    // and the gutter stays put while the text comes alive.
-    const pane = prev ? prev.pane : await editor.getRenderedRows(splitId);
-    const w = pane ? pane.width - textStart(pane) : 0;
-    const h = pane ? pane.height : 0;
-    if (!pane || w < 4 || h < 2) {
+    const focus = prev ? prev.focus : editor.getActiveSplitId();
+    const live = new Set(editor.listSplits().map((s) => s.splitId));
+    const sources: Source[] = prev
+      ? prev.runs
+          .filter((r) => live.has(r.splitId))
+          .map((r) => ({ splitId: r.splitId, bufferId: r.origBuffer, pane: r.pane }))
+      : await visiblePanes();
+    const usable = sources.filter((src) => {
+      const w = src.pane.width - textStart(src.pane);
+      return w >= 4 && src.pane.height >= 2;
+    });
+    if (usable.length === 0) {
       editor.setStatus(t("status.too_small"));
       return;
     }
-    const gutter = gutterFromPane(pane);
-    const grid = gridFromPane(pane);
-    const hasText = grid.some((row) => row.some((c) => c.ch !== " "));
-    if (!hasText && kind !== "snow") {
+    const withText = usable.filter(
+      (src) => kind === "snow" || gridFromPane(src.pane).some((row) => row.some((c) => c.ch !== " ")),
+    );
+    if (withText.length === 0) {
       editor.setStatus(t("status.nothing"));
       return;
     }
     const name = `*${t("buffer." + kind)}*`;
-    const res = await editor.createVirtualBufferInExistingSplit({
-      name,
-      splitId,
-      mode: "cellular-automaton",
-      readOnly: true,
-      editingDisabled: true,
-      showLineNumbers: false,
-      showCursors: false,
-      lineWrap: false,
-      entries: [],
-    });
-    run = {
-      kind,
-      splitId,
-      origBuffer: bufferId,
-      viewBuffer: res.bufferId,
-      w,
-      h,
-      pane,
-      gutter,
-      grid,
-      flakes: [],
-      frame: 0,
-      still: 0,
-      timer: null,
-      seen: new Map(),
-      flakeKinds: kind === "snow" ? flakeKinds() : [],
-      finished: false,
-    };
-    editor.setVirtualBufferContent(run.viewBuffer, render(run) as unknown as Record<string, unknown>[]);
-    run.timer = editor.setInterval(FRAME_MS[kind], "cellular_automaton_tick");
+    const kinds = kind === "snow" ? flakeKinds() : [];
+    const runs: Run[] = [];
+    for (const src of withText) {
+      // In place, in its own pane, with that pane's settings for line
+      // numbers and wrapping overridden: the copied gutter is part of the
+      // rows, and rows are exactly as wide as the pane.
+      const res = await editor.createVirtualBufferInExistingSplit({
+        name,
+        splitId: src.splitId,
+        mode: "cellular-automaton",
+        readOnly: true,
+        editingDisabled: true,
+        showLineNumbers: false,
+        showCursors: false,
+        lineWrap: false,
+        entries: [],
+      });
+      const run: Run = {
+        kind,
+        splitId: src.splitId,
+        origBuffer: src.bufferId,
+        viewBuffer: res.bufferId,
+        w: src.pane.width - textStart(src.pane),
+        h: src.pane.height,
+        pane: src.pane,
+        gutter: gutterFromPane(src.pane),
+        grid: gridFromPane(src.pane),
+        flakes: [],
+        frame: 0,
+        still: 0,
+        seen: new Map(),
+        flakeKinds: kinds,
+        finished: false,
+      };
+      editor.setVirtualBufferContent(run.viewBuffer, render(run) as unknown as Record<string, unknown>[]);
+      runs.push(run);
+    }
+    // The stop keys only work in an animated pane. Keep focus where it was
+    // if that pane is animating; otherwise (it was too small, or had no
+    // text) move it to the biggest animated pane, or q / Enter / Space would
+    // be typed into the file underneath. `stop` gives focus back.
+    const keys = runs.some((r) => r.splitId === focus)
+      ? focus
+      : runs.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a)).splitId;
+    editor.focusSplit(keys);
+    show = { kind, runs, focus, timer: null, frame: 0, finished: false };
+    show.timer = editor.setInterval(FRAME_MS[kind], "cellular_automaton_tick");
     editor.setStatus(t("status.running", { name: t("anim." + kind) }));
   } finally {
     starting = false;
   }
 }
 
-function tick(): void {
-  const r = run;
-  if (!r || r.finished) return;
+function step(r: Run): void {
   r.frame++;
   const changed = r.kind === "rain" ? stepRain(r) : r.kind === "life" ? stepLife(r) : stepSnow(r);
-  const ok = editor.setVirtualBufferContent(r.viewBuffer, render(r) as unknown as Record<string, unknown>[]);
-  if (!ok) {
-    // The view was closed from under us (tab closed, split gone).
-    stop(false);
-    return;
-  }
   r.still = changed ? 0 : r.still + 1;
   const limit = r.kind === "life" ? 1 : 20;
   const tooLong = r.frame > (r.kind === "life" ? 600 : 3000);
-  if (r.still >= limit || tooLong) {
-    r.finished = true;
-    if (r.timer !== null) editor.clearInterval(r.timer);
-    r.timer = null;
-    editor.setStatus(t("status.done", { name: t("anim." + r.kind), frames: String(r.frame) }));
+  if (r.still >= limit || tooLong) r.finished = true;
+}
+
+function tick(): void {
+  const sh = show;
+  if (!sh || sh.finished) return;
+  sh.frame++;
+  for (const r of sh.runs) {
+    if (r.finished) continue;
+    step(r);
+    if (!editor.setVirtualBufferContent(r.viewBuffer, render(r) as unknown as Record<string, unknown>[])) {
+      // This view was closed from under us (tab closed, split gone).
+      r.finished = true;
+    }
+  }
+  if (sh.runs.every((r) => r.finished)) {
+    sh.finished = true;
+    if (sh.timer !== null) editor.clearInterval(sh.timer);
+    sh.timer = null;
+    editor.setStatus(t("status.done", { name: t("anim." + sh.kind), frames: String(sh.frame) }));
   }
 }
 
 function stop(announce: boolean): void {
-  const r = run;
-  if (!r) return;
-  run = null;
-  if (r.timer !== null) editor.clearInterval(r.timer);
-  editor.setSplitBuffer(r.splitId, r.origBuffer);
-  editor.closeBuffer(r.viewBuffer, true);
+  const sh = show;
+  if (!sh) return;
+  show = null;
+  if (sh.timer !== null) editor.clearInterval(sh.timer);
+  // A split closed while it was animating is gone: put buffers back only in
+  // the splits that still exist, and just drop the views of the rest.
+  const live = new Set(editor.listSplits().map((s) => s.splitId));
+  for (const r of sh.runs) {
+    if (live.has(r.splitId)) editor.setSplitBuffer(r.splitId, r.origBuffer);
+    editor.closeBuffer(r.viewBuffer, true);
+  }
+  if (live.has(sh.focus)) editor.focusSplit(sh.focus);
   if (announce) editor.setStatus(t("status.restored"));
 }
 
 function onBufferClosed(data: { buffer_id: number }): void {
-  if (run && data && data.buffer_id === run.viewBuffer) {
-    if (run.timer !== null) editor.clearInterval(run.timer);
-    run = null;
+  const sh = show;
+  if (!sh || !data) return;
+  // A view closed from outside (its tab or split): forget that pane.
+  sh.runs = sh.runs.filter((r) => r.viewBuffer !== data.buffer_id);
+  if (sh.runs.length === 0) {
+    if (sh.timer !== null) editor.clearInterval(sh.timer);
+    show = null;
   }
 }
 
@@ -626,7 +698,7 @@ async function letItSnow(): Promise<void> {
   await start("snow");
 }
 function stopCommand(): void {
-  if (!run) {
+  if (!show) {
     editor.setStatus(t("status.idle"));
     return;
   }

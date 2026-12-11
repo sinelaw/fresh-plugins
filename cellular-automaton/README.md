@@ -1,21 +1,23 @@
 # Cellular Automaton
 
-Make the code on your screen come alive. Run a command and the visible text
-turns into a toy, keeping its syntax colours:
+Make the code on your screen come alive. Run a command and every split on
+screen turns into a toy at once, each in its own pane, keeping its syntax
+colours:
 
 | Command | What happens |
 |---|---|
 | `Cellular Automaton: Make It Rain` | Every character crumbles and falls like sand, sliding off the letters below it into a heap at the bottom of the pane |
 | `Cellular Automaton: Game of Life` | Each non-blank character is a cell in Conway's Game of Life. Newborn cells borrow a parent's glyph and colour. Stops by itself when the board dies out or settles into a loop |
 | `Cellular Automaton: Let It Snow` | Snow drifts down in the wind and piles up on top of your code, line by line, until the pane is buried |
-| `Cellular Automaton: Stop` | Puts your buffer back |
+| `Cellular Automaton: Stop` | Puts your buffers back |
 
-Press `q`, `Esc`, `Enter` or `Space` to get your buffer back at any time.
+Press `q`, `Esc`, `Enter` or `Space` to get every pane back at any time.
 
-**Your file is never touched.** The plugin copies what is visible into a
-throwaway, read-only view in the same pane and animates that copy. Stopping
-puts your original buffer back in the pane with its cursor and scroll position
-intact. Nothing is written to disk, and undo history is not affected.
+**Your files are never touched.** The plugin copies what each pane shows into
+a throwaway, read-only view in that pane and animates the copy. Stopping puts
+the original buffers back with their cursors and scroll positions intact, and
+focus back where it was. Nothing is written to disk, and undo history is not
+affected.
 
 This is a port of [cellular-automaton.nvim](https://github.com/Eandrju/cellular-automaton.nvim),
 the Neovim plugin with "make it rain" and "game of life", plus a seasonal
@@ -35,8 +37,11 @@ the Neovim plugin with "make it rain" and "game of life", plus a seasonal
 Run the commands from the command palette. There are no default keybindings;
 use the keybinding editor if you want an instant "I'm done for the day" key.
 
-- The animation covers the pane you were in when you ran the command, sized to
-  its current viewport. Run it again after resizing to fill a new size.
+- The animation covers every split on screen, each sized to its pane when the
+  command ran. A split hidden behind a maximized one is left alone, and so is
+  a pane too small to animate; if the pane you were in is one of those, focus
+  moves to an animated pane so the stop keys work. Run it again after resizing
+  to fill a new size.
 - Double-width characters (CJK, emoji) are left out of the animation, so
   columns stay aligned.
 - Make It Rain stops when everything has landed; Let It Snow stops when the
