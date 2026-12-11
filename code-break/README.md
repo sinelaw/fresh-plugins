@@ -62,3 +62,7 @@ You can also run **Code Break: Quit** from the command palette.
 - Tabs are expanded to 4 columns. Double-width characters (CJK, emoji) are
   left out of the wall, so columns stay aligned.
 - The game needs a pane of at least 24×10 cells.
+- When only a few bricks are left, the ball leans toward the nearest one so
+  the endgame doesn't drag on. In god mode every bounce aims at a brick.
+
+![The end-of-game card](screenshots/game-over.png)
