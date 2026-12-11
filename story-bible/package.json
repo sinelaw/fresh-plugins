@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "story-bible",
+  "version": "0.1.0",
+  "description": "Your story bible, woven into the manuscript: every character, place and thing you've written down is lit up where it appears, its note shows when the cursor lands on it, misspelt names are caught, and a Cast panel maps who appears where",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["writing", "fiction", "novel", "worldbuilding", "codex", "story bible", "characters", "continuity", "markdown"],
+  "fresh": {
+    "min_version": "0.5.0",
+    "entry": "story-bible.ts"
+  }
+}
