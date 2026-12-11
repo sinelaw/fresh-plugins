@@ -1,0 +1,20 @@
+{
+  "en": {
+    "cmd.toggle": "Aquarium: Toggle",
+    "cmd.toggle_desc": "Let fish swim in the empty space beside the lines of this buffer",
+    "cmd.feed": "Aquarium: Feed the Fish",
+    "cmd.feed_desc": "Drop a pinch of food from the top of the window and watch the fish race for it",
+    "cmd.add_fish": "Aquarium: Add a Fish",
+    "cmd.add_fish_desc": "Release one more fish into the aquarium",
+    "cmd.shark": "Aquarium: Release the Shark",
+    "cmd.shark_desc": "Send a shark across the aquarium",
+    "status.on": "Aquarium: %{n} fish swimming. Save to feed them; run Aquarium: Toggle again to drain the tank.",
+    "status.off": "Aquarium: tank drained. The fish are safe.",
+    "status.no_buffer": "Aquarium: this pane cannot hold water — open a file first.",
+    "status.not_running": "Aquarium: no tank here yet. Run Aquarium: Toggle first.",
+    "status.fed": "Aquarium: %{n} flakes of food sprinkled in.",
+    "status.added": "Aquarium: splash! %{n} fish now.",
+    "status.shark": "Aquarium: shark!",
+    "status.too_small": "Aquarium: the window is too small for a shark."
+  }
+}
