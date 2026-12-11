@@ -48,8 +48,8 @@ interface Edit {
   ts: number;
   prompt: Prompt;
   tool: string; // Edit / Write / MultiEdit / apply_patch
-  blocks: string[]; // inserted text
-  removed: string[]; // removed text (for the diff view)
+  blocks: string[]; // inserted text, one per hunk
+  removed: string[]; // removed text, aligned with `blocks` ("" when none)
   said: string; // the agent's last words before the edit
 }
 
@@ -232,6 +232,28 @@ function cleanClaudePrompt(raw: string): string {
   return s.trim();
 }
 
+// An Edit's old/new strings carry unchanged context lines around the real
+// change; strip the common leading and trailing lines so only what the agent
+// actually wrote is attributed to it.
+function changedPart(oldS: string, newS: string): { added: string; removed: string } {
+  const a = oldS ? oldS.split("\n") : [];
+  const b = newS.split("\n");
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre].trim() === b[pre].trim()) pre++;
+  let suf = 0;
+  while (
+    suf < a.length - pre &&
+    suf < b.length - pre &&
+    a[a.length - 1 - suf].trim() === b[b.length - 1 - suf].trim()
+  ) suf++;
+  return {
+    added: b.slice(pre, b.length - suf).join("\n"),
+    removed: a.slice(pre, a.length - suf).join("\n"),
+  };
+}
+
+const RECORD_RE = /"type":\s*"(user|assistant)"/;
+
 function parseClaude(path: string, text: string): Edit[] {
   const edits: Edit[] = [];
   const isSub = path.includes("/subagents/");
@@ -254,7 +276,7 @@ function parseClaude(path: string, text: string): Edit[] {
   for (const line of text.split("\n")) {
     if (!line || line.charCodeAt(0) !== 123 /* { */) continue;
     // Only user and assistant records matter; skip the rest unparsed.
-    if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue;
+    if (!RECORD_RE.test(line)) continue;
     let d: any;
     try {
       d = JSON.parse(line);
@@ -264,7 +286,11 @@ function parseClaude(path: string, text: string): Edit[] {
     const ts = d.timestamp ? Date.parse(d.timestamp) || 0 : 0;
     const content = d.message?.content;
     if (d.type === "user") {
-      if (d.isMeta) continue;
+      // Meta records are mostly injected context (skills, caveats), but a
+      // scheduled task's prompt also arrives as one: keep those, and keep the
+      // first one when there is no real prompt yet.
+      const scheduled = /schedul|trigger/.test(JSON.stringify(d.origin ?? ""));
+      if (d.isMeta && !scheduled && current !== null) continue;
       let raw = "";
       if (typeof content === "string") raw = content;
       else if (Array.isArray(content)) {
@@ -299,17 +325,22 @@ function parseClaude(path: string, text: string): Edit[] {
         if (!file) continue;
         const blocks: string[] = [];
         const removed: string[] = [];
-        if (c.name === "Edit" && typeof inp.new_string === "string") {
-          blocks.push(inp.new_string);
-          if (typeof inp.old_string === "string") removed.push(inp.old_string);
-        } else if (c.name === "Write" && typeof inp.content === "string") {
+        const pair = (o: unknown, nw: unknown) => {
+          if (typeof nw !== "string") return;
+          const ch = changedPart(typeof o === "string" ? o : "", nw);
+          if (!ch.added && !ch.removed) return;
+          blocks.push(ch.added);
+          removed.push(ch.removed);
+        };
+        if (c.name === "Edit") pair(inp.old_string, inp.new_string);
+        else if (c.name === "Write" && typeof inp.content === "string") {
           blocks.push(inp.content);
-        } else if (c.name === "MultiEdit" && Array.isArray(inp.edits)) {
-          for (const e of inp.edits) {
-            if (e && typeof e.new_string === "string") blocks.push(e.new_string);
-            if (e && typeof e.old_string === "string") removed.push(e.old_string);
-          }
+          removed.push("");
+        }
+        else if (c.name === "MultiEdit" && Array.isArray(inp.edits)) {
+          for (const e of inp.edits) if (e) pair(e.old_string, e.new_string);
         } else continue;
+        if (!blocks.length && !removed.length) continue;
         const cwd = d.cwd ?? current?.cwd ?? "";
         const abs = isAbs(file) ? normPath(file) : normPath(editor.pathJoin(cwd || "/", file));
         edits.push({
@@ -343,8 +374,10 @@ function parsePatch(patch: string): PatchFile[] {
   let minus: string[] = [];
   const flush = () => {
     if (!cur) return;
-    if (plus.length) cur.blocks.push(plus.join("\n"));
-    if (minus.length) cur.removed.push(minus.join("\n"));
+    if (plus.length || minus.length) {
+      cur.blocks.push(plus.join("\n"));
+      cur.removed.push(minus.join("\n"));
+    }
     plus = [];
     minus = [];
   };
@@ -366,9 +399,6 @@ function parsePatch(patch: string): PatchFile[] {
       continue;
     }
     if (line.startsWith("+")) {
-      if (minus.length && !plus.length) {
-        // keep the pair together: removed run then added run
-      }
       plus.push(line.slice(1));
     } else if (line.startsWith("-")) {
       if (plus.length) flush();
@@ -467,7 +497,7 @@ function parseCodex(path: string, text: string): Edit[] {
       if (seen.has(patch)) continue;
       seen.add(patch);
       for (const f of parsePatch(patch)) {
-        if (!f.blocks.length) continue;
+        if (!f.blocks.some((b) => b)) continue;
         const abs = isAbs(f.path) ? normPath(f.path) : normPath(editor.pathJoin(cwd || "/", f.path));
         const prompt: Prompt = current ?? {
           key: path + "#0",
@@ -798,7 +828,7 @@ function paint(bufferId: number): void {
     for (let i = r.start; i <= r.end; i++) g.lines.push(i);
   }
   for (const g of byColor.values()) {
-    editor.setLineIndicators(bufferId, g.lines, NS, "▍", g.rgb[0], g.rgb[1], g.rgb[2], 6);
+    editor.setLineIndicators(bufferId, g.lines, NS, "▌", g.rgb[0], g.rgb[1], g.rgb[2], 6);
   }
   editor.setScrollbarMarkers(
     bufferId,
@@ -821,7 +851,7 @@ function paint(bufferId: number): void {
       const rgb = st.colorOf.get(p.key) ?? DIM;
       const indent = (st.lines[r.start].match(/^\s*/) ?? [""])[0].replace(/\t/g, "    ");
       const num = `#${st.numberOf.get(p.key)}`;
-      const head = `${indent}╭─ ${num} `;
+      const head = `${indent}╭─ ${num} · `;
       const rest = `${ago(p.ts)} · ${sourceLabel(p.source)}${p.subagent ? " " + editor.t("label.subagent") : ""} · “${clip(oneLine(p.text), 72)}”`;
       const text = head + rest;
       const numStart = utf8Len(indent + "╭─ ");
@@ -843,7 +873,20 @@ function paint(bufferId: number): void {
       );
     }
   }
-  paintHint(bufferId, editor.getCursorLine());
+  if (bufferId === editor.getActiveBufferId()) paintHint(bufferId, lineAt(st, editor.getCursorPosition()));
+}
+
+// 0-based line holding byte offset `pos`.
+function lineAt(st: BufferState, pos: number): number {
+  let lo = 0;
+  let hi = st.lineStarts.length - 1;
+  if (hi < 0) return 0;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (st.lineStarts[mid] <= pos) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
 }
 
 function paintHint(bufferId: number, line: number): void {
@@ -856,13 +899,20 @@ function paintHint(bufferId: number, line: number): void {
   const e = st.owner[line];
   if (!e || line >= st.lineEnds.length) return;
   const rgb = st.colorOf.get(e.prompt.key) ?? DIM;
+  // Keep the hint on the line: clip the prompt to the room left in the pane.
+  const vp = editor.getViewport();
+  const used = editor.stringWidth(st.lines[line].replace(/\t/g, "    ")) + 8; // + gutter
+  const fixed = editor.stringWidth("   ◆ " + promptLabel(st, e.prompt, 0));
+  const room = vp ? vp.width - used - fixed - 2 : 60;
   editor.addVirtualTextStyled(
     bufferId,
     HINT_ID,
     st.lineEnds[line],
-    "   ◆ " + promptLabel(st, e.prompt, 60),
+    room < 16
+      ? `   ◆ #${st.numberOf.get(e.prompt.key)} · ${ago(e.prompt.ts)}`
+      : "   ◆ " + promptLabel(st, e.prompt, Math.min(72, room)),
     { fg: rgb, italic: true },
-    false,
+    true,
   );
 }
 
@@ -891,7 +941,8 @@ editor.on("buffer_modified", (d) => {
   if (states.has(d.buffer_id)) void refresh(d.buffer_id, false);
 });
 editor.on("cursor_moved", (d) => {
-  if (states.has(d.buffer_id)) paintHint(d.buffer_id, d.line);
+  const st = states.get(d.buffer_id);
+  if (st) paintHint(d.buffer_id, lineAt(st, d.new_position));
 });
 editor.on("buffer_closed", (d) => {
   states.delete(d.buffer_id);
@@ -980,6 +1031,11 @@ function closePanel(): void {
   panelSplitId = null;
 }
 
+function panelWidth(): number {
+  const w = editor.getScreenSize().width;
+  return Math.max(30, Math.min(90, Math.floor(w / 2) - 8));
+}
+
 function whyEntries(st: BufferState, line: number): Entry[] {
   const e = st.owner[line]!;
   const p = e.prompt;
@@ -1003,14 +1059,14 @@ function whyEntries(st: BufferState, line: number): Entry[] {
   });
   out.push(blank());
   out.push(heading(editor.t(p.subagent ? "why.task" : "why.you_asked"), rgb));
-  const promptLines = wrap(p.text, 76, "   ");
+  const promptLines = wrap(p.text, panelWidth(), "   ");
   for (const l of promptLines.slice(0, 40)) out.push(plain(l, rgb));
   if (promptLines.length > 40) out.push(plain("   " + editor.t("why.more_lines", { n: String(promptLines.length - 40) }), DIM, true));
 
   if (e.said) {
     out.push(blank());
     out.push(heading(editor.t("why.agent_said")));
-    const saidLines = wrap(e.said, 76, "   ");
+    const saidLines = wrap(e.said, panelWidth(), "   ");
     for (const l of saidLines.slice(0, 12)) out.push(plain(l, undefined, true));
     if (saidLines.length > 12) out.push(plain("   …", DIM));
   }
@@ -1018,30 +1074,27 @@ function whyEntries(st: BufferState, line: number): Entry[] {
   // The edit that wrote this line.
   out.push(blank());
   out.push(heading(editor.t("why.the_edit", { tool: e.tool, time: stamp(e.ts) })));
-  const MAX = 14;
-  let shown = 0;
-  for (const r of e.removed) {
-    for (const l of r.split("\n")) {
-      if (shown++ >= MAX) break;
-      out.push(plain("   - " + l, [224, 108, 117]));
-    }
-  }
+  const MAX = 16;
   const lineKey = trimKey(st.lines[line]);
-  shown = 0;
-  let total = 0;
-  for (const b of e.blocks) {
-    for (const l of b.split("\n")) {
-      total++;
-      if (shown >= MAX) continue;
-      shown++;
-      const here = trimKey(l) === lineKey && lineKey !== "";
-      out.push({
-        text: "   + " + l + (here ? "   ◀" : "") + "\n",
-        style: { fg: [152, 195, 121], bold: here },
-      });
-    }
+  let hunk = e.blocks.findIndex((b) => b.split("\n").some((l) => trimKey(l) === lineKey && lineKey !== ""));
+  if (hunk < 0) hunk = Math.max(0, e.blocks.findIndex((b) => b !== ""));
+  if (e.blocks.length > 1) {
+    out.push(plain("   " + editor.t("why.hunk", { i: String(hunk + 1), n: String(e.blocks.length) }), DIM, true));
   }
-  if (total > MAX) out.push(plain("   " + editor.t("why.more_lines", { n: String(total - MAX) }), DIM, true));
+  const diff: Entry[] = [];
+  for (const l of (e.removed[hunk] ?? "") ? e.removed[hunk].split("\n") : []) {
+    diff.push(plain("   - " + l, [224, 108, 117]));
+  }
+  for (const l of (e.blocks[hunk] ?? "").split("\n")) {
+    const here = trimKey(l) === lineKey && lineKey !== "";
+    diff.push({ text: "   + " + l + (here ? "   ◀" : "") + "\n", style: { fg: [152, 195, 121], bold: here } });
+  }
+  // Long hunks: keep a window around the marked line.
+  const mark = diff.findIndex((d) => d.text.endsWith("◀\n"));
+  const from = diff.length <= MAX ? 0 : Math.max(0, Math.min(diff.length - MAX, mark - Math.floor(MAX / 2)));
+  if (from > 0) out.push(plain("   " + editor.t("why.more_lines", { n: String(from) }), DIM, true));
+  for (const d of diff.slice(from, from + MAX)) out.push(d);
+  if (diff.length > from + MAX) out.push(plain("   " + editor.t("why.more_lines", { n: String(diff.length - from - MAX) }), DIM, true));
 
   // This prompt's lines in this file.
   const mine: number[] = [];
@@ -1108,16 +1161,24 @@ function fileEntries(st: BufferState): Entry[] {
   for (const p of st.prompts) {
     const c = counts.get(p.key)!;
     const rgb = st.colorOf.get(p.key) ?? DIM;
-    const num = `#${st.numberOf.get(p.key)}`.padEnd(4);
+    const num = `#${st.numberOf.get(p.key)}`;
     const bar = "█".repeat(Math.max(1, Math.round((10 * c.lines) / maxLines))).padEnd(10, " ");
-    const count = editor.t("file.lines", { n: String(c.lines) }).padEnd(10);
-    const head = ` ${bar} ${num} ${stamp(p.ts).padEnd(12)} ${count} `;
-    const text = head + `${p.subagent ? editor.t("label.subagent") + " " : ""}“${clip(oneLine(p.text), 70)}”\n`;
+    const meta = [stamp(p.ts), ago(p.ts), sourceLabel(p.source), editor.t("file.lines", { n: String(c.lines) })];
+    if (p.subagent) meta.push(editor.t("label.subagent"));
+    const head = ` ${bar}  ${num}  `;
     out.push({
-      text,
+      text: head + meta.join(" · ") + "\n",
       properties: { pb_line: c.first },
-      style: { fg: rgb },
-      inlineOverlays: [{ start: utf8Len(` ${bar} `), end: utf8Len(` ${bar} ${num}`), style: { fg: rgb, bold: true } }],
+      style: { fg: DIM },
+      inlineOverlays: [
+        { start: 0, end: utf8Len(` ${bar}`), style: { fg: rgb } },
+        { start: utf8Len(` ${bar}  `), end: utf8Len(` ${bar}  ${num}`), style: { fg: rgb, bold: true } },
+      ],
+    });
+    out.push({
+      text: " ".repeat(13) + `“${clip(oneLine(p.text), panelWidth() - 16)}”\n`,
+      properties: { pb_line: c.first },
+      style: { fg: rgb, italic: true },
     });
   }
   const unexplained = st.owner.filter((o, i) => !o && st.lines[i].trim()).length;
@@ -1143,7 +1204,7 @@ async function activeState(): Promise<{ id: number; st: BufferState } | null> {
 registerHandler("prompt_blame_why", async () => {
   const a = await activeState();
   if (!a) return;
-  const line = editor.getCursorLine();
+  const line = lineAt(a.st, editor.getCursorPosition());
   if (!a.st.edits.length) {
     editor.setStatus(editor.t("status.no_transcripts"));
     return;
@@ -1154,6 +1215,9 @@ registerHandler("prompt_blame_why", async () => {
   }
   panelSource = a.id;
   await openPanel(whyEntries(a.st, line));
+  // The source pane just got narrower: redraw its hint to fit.
+  a.st.lastHintLine = -1;
+  paintHint(a.id, line);
   editor.setStatus(editor.t("status.why", { label: promptLabel(a.st, a.st.owner[line]!.prompt, 40) }));
 });
 
@@ -1176,7 +1240,7 @@ registerHandler("prompt_blame_next", async () => {
     editor.setStatus(editor.t("status.no_blocks"));
     return;
   }
-  const cur = editor.getCursorLine();
+  const cur = lineAt(a.st, editor.getCursorPosition());
   const next = a.st.runs.find((r) => r.start > cur) ?? a.st.runs[0];
   editor.setBufferCursor(a.id, a.st.lineStarts[next.start]);
   editor.setStatus(editor.t("status.jumped", { label: promptLabel(a.st, next.edit.prompt, 50) }));

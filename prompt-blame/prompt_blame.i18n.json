@@ -33,7 +33,7 @@
     "why.lineage": "Lineage of this line (prompts that wrote it, oldest first)",
     "why.also_changed": "This prompt also changed %{n} other file(s)",
     "why.only_this_file": "nothing else — only this file",
-    "why.edits": "(%{n} edits)",
+    "why.edits": "· %{n} edit(s)",
     "why.footer": "Enter on a file opens it · q closes · read from local agent transcripts; nothing leaves your machine",
     "file.title": "Prompts behind %{file}",
     "file.summary": "%{share} across %{sessions} session(s), %{lines} non-blank lines",
@@ -51,6 +51,7 @@
     "status.off": "Prompt Blame: off",
     "status.headers_on": "Prompt Blame: prompt headers on",
     "status.headers_off": "Prompt Blame: prompt headers off",
-    "status.rescanned": "Prompt Blame: %{edits} edits to this file in %{transcripts} transcripts, %{prompts} prompts still visible"
+    "status.rescanned": "Prompt Blame: %{edits} edits to this file in %{transcripts} transcripts, %{prompts} prompts still visible",
+    "why.hunk": "hunk %{i} of %{n} in this edit"
   }
 }
