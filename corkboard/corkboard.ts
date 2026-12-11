@@ -330,7 +330,6 @@ const STATUS_FG: Record<Status, RGB> = {
   revise: [240, 115, 90],
   done: [110, 205, 125],
 };
-const SELECT_FG: RGB = [250, 250, 255];
 const TITLE_FG: RGB = [235, 235, 240];
 const TEXT_FG: RGB = [200, 200, 205];
 const DIM: RGB = [120, 120, 130];
@@ -361,11 +360,10 @@ let view: View | null = null;
 const BOARD_MODE = "corkboard";
 const BOARD_NAME = "*Corkboard*";
 
-function card(c: Card, idx: number, maxWords: number, selected: boolean): Seg[][] {
+function card(c: Card, idx: number, maxWords: number): Seg[][] {
   const col = STATUS_FG[c.status];
-  const b = selected ? SELECT_FG : col;
-  const bs: Partial<OverlayOptions> = { fg: b, bold: selected };
-  const [tl, tr, bl, br, h, v] = selected ? ["┏", "┓", "┗", "┛", "━", "┃"] : ["╭", "╮", "╰", "╯", "─", "│"];
+  const bs: Partial<OverlayOptions> = { fg: col };
+  const [tl, tr, bl, br, h, v] = ["╭", "╮", "╰", "╯", "─", "│"];
   const rows: Seg[][] = [];
   // ╭─ INT · NIGHT ──────●─╮ : the slug on the left, the status pin on the right
   const room = CARD_W - 8;
@@ -381,7 +379,7 @@ function card(c: Card, idx: number, maxWords: number, selected: boolean): Seg[][
   rows.push([
     { text: v + " ", style: bs },
     { text: num, style: { fg: DIM } },
-    { text: fit(c.title, INNER - num.length), style: { fg: selected ? SELECT_FG : TITLE_FG, bold: true } },
+    { text: fit(c.title, INNER - num.length), style: { fg: TITLE_FG, bold: true } },
     { text: " " + v, style: bs },
   ]);
   const own = c.synopsis !== "";
@@ -437,11 +435,12 @@ function render(v: View, widthCols: number): TextPropertyEntry[] {
   };
 
   // Header
-  const stats = editor.t("header.stats", {
-    cards: fmtNum(board.cards.length),
-    chapters: fmtNum(board.groups.filter((g) => g.title).length),
-    words: fmtNum(board.words),
-  });
+  const count = (key: string, n: number) => editor.t(n === 1 ? key + "_one" : key, { n: fmtNum(n) });
+  const stats = [
+    count("header.cards", board.cards.length),
+    count("header.chapters", board.groups.filter((g) => g.title).length),
+    count("header.words", board.words),
+  ].join(" · ");
   const title = " ▦ " + editor.t("header.title") + " · " + v.sourceName;
   emit([
     { text: title, style: { fg: CORK, bold: true } },
@@ -482,7 +481,7 @@ function render(v: View, widthCols: number): TextPropertyEntry[] {
       const rowTop = bytes;
       // Cards are drawn unselected; the selection is an overlay (see
       // highlight()), so moving between cards never redraws the board.
-      const rendered = row.map((ci) => card(board.cards[ci], ci, maxWords, false));
+      const rendered = row.map((ci) => card(board.cards[ci], ci, maxWords));
       const height = rendered[0].length;
       for (let ln = 0; ln < height; ln++) {
         const segs: Seg[] = [{ text: " " }];
