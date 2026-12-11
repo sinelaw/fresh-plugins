@@ -12,6 +12,7 @@
     "board.loose": "Unfiled",
     "board.all": "All scenes",
     "group.meta": "%{n} cards · %{words} w",
+    "group.meta_one": "1 card · %{words} w",
     "group.empty": "(no cards in this chapter yet)",
     "card.words": "%{n}w",
     "card.blank": "(blank page)",

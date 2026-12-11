@@ -31,6 +31,7 @@ interface Span {
 
 interface Card extends Span {
   title: string;
+  slug: string; // Fountain: "INT · NIGHT", shown on the card's top edge
   synopsis: string; // as written by the author (`= …` or `<!-- … -->`)
   firstLine: string; // the author's own first sentence, used when no synopsis
   words: number;
@@ -83,6 +84,15 @@ function firstSentence(body: string): string {
   if (!text) return "";
   const m = /^(.+?[.!?…]["”’)]?)(\s|$)/.exec(text);
   return (m ? m[1] : text).trim();
+}
+
+/** Fountain scene headings: the location is the title, INT/EXT and the time go on the card's edge. */
+function sceneTitle(raw: string, scene: boolean): { title: string; slug: string } {
+  if (!scene) return { title: raw || "·", slug: "" };
+  const m = /^(INT\.?\/EXT|I\/E|INT|EXT|EST)\.?\s+(.*?)(?:\s+-\s+([^-]+))?$/i.exec(raw);
+  if (!m) return { title: raw || "·", slug: "" };
+  const io = m[1].toUpperCase().replace(/\.$/, "");
+  return { title: m[2] || raw, slug: m[3] ? io + " · " + m[3].trim().toUpperCase() : io };
 }
 
 function isFountain(path: string): boolean {
@@ -204,7 +214,7 @@ function parse(text: string, fountain: boolean): Board {
       cards.push({
         start: h.start,
         end,
-        title: stripStatus(h.title) || "·",
+        ...sceneTitle(stripStatus(h.title), h.level === 100),
         synopsis: stripStatus(synopsis),
         firstLine: firstSentence(proseText.replace(/^[>*\-\s]+/gm, "")),
         words,
@@ -342,6 +352,7 @@ interface View {
   cols: number;
   grid: number[][]; // visual rows of card indices
   cardTop: number[]; // byte offset of each card's top border line
+  cardRows: [number, number][][]; // byte range of each line of each card
   cardBottom: number[]; // byte offset of each card's bottom border line
   headerTop: number[]; // byte offset of the line above each card (its row's group rule or spacer)
 }
@@ -355,12 +366,16 @@ function card(c: Card, idx: number, maxWords: number, selected: boolean): Seg[][
   const b = selected ? SELECT_FG : col;
   const bs: Partial<OverlayOptions> = { fg: b, bold: selected };
   const [tl, tr, bl, br, h, v] = selected ? ["┏", "┓", "┗", "┛", "━", "┃"] : ["╭", "╮", "╰", "╯", "─", "│"];
-  const half = Math.floor((CARD_W - 3) / 2);
   const rows: Seg[][] = [];
+  // ╭─ INT · NIGHT ──────●─╮ : the slug on the left, the status pin on the right
+  const room = CARD_W - 8;
+  const slug = c.slug ? " " + fit(c.slug, Math.min(width(c.slug), room)).trimEnd() + " " : "";
   rows.push([
-    { text: tl + h.repeat(half), style: bs },
+    { text: tl + h, style: bs },
+    { text: slug, style: { fg: DIM } },
+    { text: h.repeat(CARD_W - 6 - width(slug)), style: bs },
     { text: c.status ? "●" : "○", style: { fg: col, bold: true } },
-    { text: h.repeat(CARD_W - 3 - half) + tr, style: bs },
+    { text: h + h + tr, style: bs },
   ]);
   const num = String(idx + 1) + " ";
   rows.push([
@@ -403,6 +418,7 @@ function render(v: View, widthCols: number): TextPropertyEntry[] {
   v.cols = cols;
   v.grid = [];
   v.cardTop = [];
+  v.cardRows = [];
   v.cardBottom = [];
   v.headerTop = [];
   const ruleW = Math.max(30, cols * (CARD_W + 1) - 1);
@@ -447,7 +463,7 @@ function render(v: View, widthCols: number): TextPropertyEntry[] {
     const groupTop = bytes;
     const untitled = board.groups.length === 1 ? editor.t("board.all") : editor.t("board.loose");
     const label = " " + (g.title || untitled) + " ";
-    const meta = " " + editor.t("group.meta", { n: String(g.cards.length), words: fmtNum(g.words) }) + " ";
+    const meta = " " + editor.t(g.cards.length === 1 ? "group.meta_one" : "group.meta", { n: String(g.cards.length), words: fmtNum(g.words) }) + " ";
     const fill = Math.max(2, ruleW - 3 - width(label) - width(meta));
     emit([
       { text: " ━━", style: { fg: RULE } },
@@ -464,14 +480,23 @@ function render(v: View, widthCols: number): TextPropertyEntry[] {
       v.grid.push(row);
       if (r > 0) emit([]);
       const rowTop = bytes;
-      const rendered = row.map((ci) => card(board.cards[ci], ci, maxWords, ci === v.sel));
+      // Cards are drawn unselected; the selection is an overlay (see
+      // highlight()), so moving between cards never redraws the board.
+      const rendered = row.map((ci) => card(board.cards[ci], ci, maxWords, false));
       const height = rendered[0].length;
       for (let ln = 0; ln < height; ln++) {
         const segs: Seg[] = [{ text: " " }];
+        let at = bytes + 1;
         rendered.forEach((rc, k) => {
-          if (k > 0) segs.push({ text: " " });
+          if (k > 0) {
+            segs.push({ text: " " });
+            at += 1;
+          }
           segs.push(...rc[ln]);
-          if (ln === 0) v.cardTop[row[k]] = bytes + utf8Len(segs.slice(0, -rc[ln].length).map((s) => s.text).join(""));
+          const len = utf8Len(rc[ln].map((s) => s.text).join(""));
+          (v.cardRows[row[k]] ??= []).push([at, at + len]);
+          if (ln === 0) v.cardTop[row[k]] = at;
+          at += len;
         });
         if (ln === height - 1) for (const ci of row) v.cardBottom[ci] = bytes + 1;
         emit(segs);
@@ -504,8 +529,19 @@ function paint(scrollHint: "up" | "down" | "none" = "none"): void {
     return;
   }
   editor.setVirtualBufferContent(view.boardBuf, render(view, boardWidth()));
+  highlight(scrollHint);
+}
+
+const NS_SEL = "corkboard-selection";
+
+function highlight(scrollHint: "up" | "down" | "none" = "none"): void {
+  if (!view) return;
+  editor.clearNamespace(view.boardBuf, NS_SEL);
   if (view.board.cards.length === 0) return;
   const sel = view.sel;
+  for (const [a, b] of view.cardRows[sel] ?? []) {
+    editor.addOverlay(view.boardBuf, NS_SEL, a, b, { bg: "editor.selection_bg", bold: true });
+  }
   if (scrollHint === "down") editor.setBufferCursor(view.boardBuf, view.cardBottom[sel] ?? 0);
   else if (scrollHint === "up") editor.setBufferCursor(view.boardBuf, view.headerTop[sel] ?? 0);
   else editor.setBufferCursor(view.boardBuf, view.cardTop[sel] ?? 0);
@@ -584,6 +620,7 @@ registerHandler("corkboard_open", async () => {
       cols: 1,
       grid: [],
       cardTop: [],
+      cardRows: [],
       cardBottom: [],
       headerTop: [],
     };
@@ -631,7 +668,7 @@ function byteAt(text: string, idx: number): number {
 function select(i: number, hint: "up" | "down" | "none"): void {
   if (!view || view.board.cards.length === 0) return;
   view.sel = Math.max(0, Math.min(i, view.board.cards.length - 1));
-  paint(hint);
+  highlight(hint);
   editor.setStatus(describe(view.board.cards[view.sel]));
 }
 
