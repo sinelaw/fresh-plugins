@@ -119,13 +119,22 @@ function config(): ConfigView {
 }
 
 /**
+ * Where the text starts in each row: after the gutter, and in compose mode
+ * after the margin around the centred page too. Everything before it is
+ * kept as a still prefix while the text comes alive.
+ */
+function textStart(pane: RenderedPane): number {
+  return pane.gutterStart + pane.gutterWidth;
+}
+
+/**
  * The text area of each row, one grid cell per screen column. Each
  * animation moves single cells, so a double-width character (drawn across
  * two columns) is left out rather than split in half.
  */
 function gridFromPane(pane: RenderedPane): Cell[][] {
   return pane.rows.map((row) => {
-    const cells = row.cells.slice(pane.gutterWidth);
+    const cells = row.cells.slice(textStart(pane));
     return cells.map((c, x) => {
       const wide = x + 1 < cells.length && cells[x + 1].ch === "";
       if (c.ch === "" || c.ch === " " || wide) return emptyCell();
@@ -134,13 +143,13 @@ function gridFromPane(pane: RenderedPane): Cell[][] {
   });
 }
 
-/** The gutter of each row, copied cell for cell with its colours. */
+/** The gutter of each row (with any compose margin), copied cell for cell with its colours. */
 function gutterFromPane(pane: RenderedPane): GutterRow[] {
   return pane.rows.map((row) => {
     let text = "";
     let len = 0; // in characters, the unit the overlays use
     const overlays: InlineOverlay[] = [];
-    for (const c of row.cells.slice(0, pane.gutterWidth)) {
+    for (const c of row.cells.slice(0, textStart(pane))) {
       if (c.ch === "") continue; // second half of a double-width character
       text += c.ch;
       len++;
@@ -517,7 +526,7 @@ async function start(kind: Kind): Promise<void> {
     // The pane exactly as drawn: the animation starts from the same picture,
     // and the gutter stays put while the text comes alive.
     const pane = prev ? prev.pane : await editor.getRenderedRows(splitId);
-    const w = pane ? pane.width - pane.gutterWidth : 0;
+    const w = pane ? pane.width - textStart(pane) : 0;
     const h = pane ? pane.height : 0;
     if (!pane || w < 4 || h < 2) {
       editor.setStatus(t("status.too_small"));
