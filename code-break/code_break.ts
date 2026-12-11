@@ -299,6 +299,42 @@ function bounceOffPaddle(g: Game, b: Ball, cx: number): void {
   b.vy = -s * (1 - 0.3 * Math.abs(o));
   b.vx = o * s * 2.2 + (Math.random() - 0.5) * 0.05;
   g.combo = 0;
+  // The last few bricks of a wall can take minutes to find. God mode aims
+  // every bounce at a brick that is left; in a normal game the ball leans
+  // toward the nearest one once the wall is nearly gone.
+  const endgame = g.left <= Math.max(8, Math.floor(g.total * 0.03));
+  if (!g.god && !endgame) return;
+  const target = pickTarget(g, cx, !g.god);
+  if (!target) return;
+  const [tx, ty] = target;
+  const flight = (paddleRow(g) - 0.01 - (ty + 0.5)) / Math.abs(b.vy);
+  if (flight <= 0) return;
+  const want = Math.max(-s * 2.4, Math.min(s * 2.4, (tx + 0.5 - b.x) / flight));
+  b.vx = g.god ? want : b.vx * 0.5 + want * 0.5;
+}
+
+/** A brick to aim at: the nearest one to column `x`, or a random one. */
+function pickTarget(g: Game, x: number, nearest: boolean): [number, number] | null {
+  let best: [number, number] | null = null;
+  let bestD = Infinity;
+  let seen = 0;
+  for (let y = g.bricks.length - 1; y >= 0; y--) {
+    if (g.rowLeft[y] === 0) continue;
+    const row = g.bricks[y];
+    for (let bx = 0; bx < row.length; bx++) {
+      if (!row[bx]) continue;
+      if (nearest) {
+        const d = Math.abs(bx - x);
+        if (d < bestD) {
+          bestD = d;
+          best = [bx, y];
+        }
+      } else if (Math.random() * ++seen < 1) {
+        best = [bx, y]; // reservoir sampling: every brick equally likely
+      }
+    }
+  }
+  return best;
 }
 
 /** Move one ball one tick. Returns false when it fell off the bottom. */
@@ -706,6 +742,7 @@ function launch(): void {
     waiting.stuck = false;
     waiting.vy = -s;
     waiting.vx = (Math.random() < 0.5 ? -1 : 1) * s * (0.5 + Math.random() * 0.6);
+    editor.setStatus(t("status.playing", { lives: String(g.lives) }));
     return;
   }
   if (g.balls.length < MAX_BALLS) {
