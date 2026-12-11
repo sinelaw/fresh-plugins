@@ -648,11 +648,18 @@ registerHandler("blackout_export", async () => {
     inkedPage(c.page, c.kept, c.st),
     "",
   ].join("\n");
-  if (!editor.writeFile(out, body)) {
+  // The export is ours to rewrite: exporting again replaces the last one.
+  if (!editor.replaceFile(out, body)) {
     editor.setStatus(editor.t("status.export_failed", { path: out }));
     return;
   }
-  editor.openFile(out, 1, 1);
+  const open = editor.findBufferByPath(out);
+  if (open > 0) {
+    // Already open from an earlier export: show it and reload it from disk
+    // (unless it has edits of the user's, which a reload would discard).
+    editor.showBuffer(open);
+    if (!editor.isBufferModified(open)) editor.executeAction("revert");
+  } else editor.openFile(out, 1, 1);
   editor.setStatus(editor.t("status.exported", { path: editor.pathBasename(out) }));
 });
 
