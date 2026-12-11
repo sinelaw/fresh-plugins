@@ -207,7 +207,7 @@ function classify(d: Doc, i: number): Cls {
   // Arrived after the file was first tracked → changed under you. It stays
   // "new" until it has been properly read, not just scrolled past.
   if (e[1] > d.rec.base + 2) return "N";
-  return e[0] >= 0.15 ? "S" : "U";
+  return e[0] >= Math.max(0.15, d.need[i] * 0.25) ? "S" : "U";
 }
 
 function tally(d: Doc): { total: number; read: number; skim: number; unread: number; fresh: number } {
@@ -585,7 +585,7 @@ function reportEntries(): TextPropertyEntry[] {
   out.push({ text: "\n" });
   const cwd = editor.getCwd();
   const names = rows.map((r) => shortPath(r.path, cwd));
-  const w = Math.min(36, Math.max(...names.map((n) => n.length)));
+  const w = Math.min(28, Math.max(...names.map((n) => n.length)));
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     let name = names[i];
@@ -594,15 +594,15 @@ function reportEntries(): TextPropertyEntry[] {
     const props = { rr_path: r.path };
     out.push({ text: " " + (r.open ? "●" : " ") + " ", style: { fg: dim }, properties: props });
     out.push({ text: name.padEnd(w) + "  ", properties: props });
-    for (const b of bar(r, 24)) out.push({ ...b, properties: props });
-    out.push({ text: " " + String(p).padStart(3) + "%", style: { bold: true }, properties: props });
+    for (const b of bar(r, 20)) out.push({ ...b, properties: props });
+    out.push({ text: " " + String(p).padStart(3) + "%\n", style: { bold: true }, properties: props });
     const notes: string[] = [];
     if (r.fresh > 0) notes.push(editor.t("report.new", { n: String(r.fresh) }));
     if (r.unread > 0) notes.push(editor.t("report.unread", { n: String(r.unread) }));
     if (r.skim > 0) notes.push(editor.t("report.skim", { n: String(r.skim) }));
     if (notes.length === 0) notes.push(editor.t("report.all_read"));
     out.push({
-      text: "  " + notes.join(" · ") + "\n",
+      text: "   " + notes.join(" · ") + "\n",
       style: { fg: r.fresh > 0 ? COLOR.N : r.unread > 0 ? dim : COLOR.R },
       properties: props,
     });
