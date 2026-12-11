@@ -56,8 +56,8 @@ Set them under *Settings → Plugin Settings → aquarium*, or in `config.json`:
 - Fish only swim where there is open water: to the right of a line's text,
   inside the window. A line that wraps is solid rock, and so (by default) is
   an empty line — see `swim_on_blank_lines`.
-
-![Fish, a jellyfish and a passing shark around Rust code](screenshots/code.png)
 - The line your cursor sits at the end of is kept clear, so the cursor is
   never pushed out past a fish.
 - Inspired by Kirk Baucom's [asciiquarium](https://github.com/cmatsuoka/asciiquarium).
+
+![Fish, a jellyfish and a passing shark around Rust code](screenshots/code.png)
