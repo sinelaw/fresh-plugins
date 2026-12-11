@@ -320,7 +320,7 @@ const STATUS_FG: Record<Status, RGB> = {
   revise: [240, 115, 90],
   done: [110, 205, 125],
 };
-const SELECT_FG: RGB = [255, 220, 120];
+const SELECT_FG: RGB = [250, 250, 255];
 const TITLE_FG: RGB = [235, 235, 240];
 const TEXT_FG: RGB = [200, 200, 205];
 const DIM: RGB = [120, 120, 130];
@@ -480,7 +480,8 @@ function render(v: View, widthCols: number): TextPropertyEntry[] {
     }
   }
   emit([]);
-  emit([{ text: " " + editor.t("footer"), style: { fg: DIM, italic: true } }]);
+  emit([{ text: " " + editor.t("footer.1"), style: { fg: DIM, italic: true } }]);
+  emit([{ text: " " + editor.t("footer.2"), style: { fg: DIM, italic: true } }]);
   return out;
 }
 
@@ -595,10 +596,10 @@ registerHandler("corkboard_open", async () => {
       showLineNumbers: false,
       showCursors: false,
       highlightCurrentLine: false,
-      lineWrap: false,
       entries,
-    } as CreateVirtualBufferOptions);
+    });
     view.boardBuf = created.bufferId;
+    editor.setLineWrap(created.bufferId, null, false);
     paint();
   }
   if (res.board.cards.length === 0) editor.setStatus(editor.t("status.empty"));
