@@ -10,15 +10,17 @@
     "brush.heavy": "heavy",
     "brush.double": "double",
     "brush.ascii": "ascii",
-    "status.draw": "✎ Sketchpad %{swatch} %{brush} · %{tool} · %{pos}   ←↑↓→ draw  ⇧ move  ␣ lift  b brush  r box  a arrow  t text  e eraser  u undo  ? help  q done",
-    "status.box": "✎ Sketchpad ▭ box from %{from} to %{pos}   move with ←↑↓→, r to draw it, Esc to cancel",
-    "status.text": "✎ Sketchpad ✍ text at %{pos}   type over the page · Enter next line · Backspace erase · Esc back to drawing",
-    "status.help": "Sketchpad: arrows draw (corners and crossings join up) · Shift+arrows or Space-then-arrows move without drawing · b cycles brush light/rounded/heavy/double/ascii · r marks a corner, r again draws the box · a arrowhead · t or Enter types a label · e eraser, x erases one cell · u undo · Esc/q done",
+    "status.draw": "✎ %{swatch} %{brush} · %{tool} · %{pos}",
+    "status.box": "✎ ▭ box %{from} → %{pos} · r draws it",
+    "status.text": "✎ text at %{pos} · Esc to draw",
     "status.left": "Sketchpad: put the pen down (%{n} strokes). Toggle Drawing to pick it up again",
     "note.edge": "edge of the page",
     "note.box_tiny": "box needs two different corners",
     "note.box_done": "drew a %{w}×%{h} box",
     "note.box_cancel": "box cancelled",
-    "note.unbound": "? for help, q when done"
+    "note.unbound": "? shows the keys",
+    "legend.draw1": "✎ sketchpad  ←↑↓→ draw · shift+←↑↓→ move · space lift pen · b brush · r…r box · a arrowhead",
+    "legend.draw2": "             t label · e eraser · x erase cell · u undo · ? hide keys · q done",
+    "legend.text": "✎ label      type over the page · enter next line · backspace rub out · esc back to drawing"
   }
 }

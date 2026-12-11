@@ -48,8 +48,8 @@ interface Brush {
 }
 
 const BRUSHES: Brush[] = [
-  { id: "light", glyphs: " │─└│││┌├─┘─┴┐┤┬┼", heads: ["▲", "▶", "▼", "◀"] },
-  { id: "rounded", glyphs: " │─╰│││╭├─╯─┴╮┤┬┼", heads: ["▲", "▶", "▼", "◀"] },
+  { id: "light", glyphs: " │─└││┌├─┘─┴┐┤┬┼", heads: ["▲", "▶", "▼", "◀"] },
+  { id: "rounded", glyphs: " │─╰││╭├─╯─┴╮┤┬┼", heads: ["▲", "▶", "▼", "◀"] },
   { id: "heavy", glyphs: " ┃━┗┃┃┏┣━┛━┻┓┫┳╋", heads: ["▲", "▶", "▼", "◀"] },
   { id: "double", glyphs: " ║═╚║║╔╠═╝═╩╗╣╦╬", heads: ["▲", "▶", "▼", "◀"] },
   { id: "ascii", glyphs: " |-+||++-+-+++++", heads: ["^", ">", "v", "<"] },
@@ -99,14 +99,29 @@ interface Sketch {
   mark: Pen | null; // first corner of a pending rectangle
   textHome: number | null; // column where the current label started
   strokes: number;
+  tail: string; // the blank lines/spaces the buffer ended with on entry
 }
 
 let sk: Sketch | null = null;
+
+// Every key is a read-modify-write of the page, and the buffer calls are
+// asynchronous, so keys are applied strictly one after another: a fast
+// typist (or a held arrow key) never has two strokes reading the same
+// stale line.
+let queue: Promise<void> = Promise.resolve();
+function serial(fn: () => void | Promise<void>): () => Promise<void> {
+  return () => {
+    const next = queue.then(fn, fn);
+    queue = next.catch((e) => editor.debug(`sketchpad: ${e}`));
+    return next;
+  };
+}
 
 const MODE_DRAW = "sketchpad";
 const MODE_TEXT = "sketchpad-text";
 const NS = "sketchpad";
 const VT_PREFIX = "sketchpad:";
+const NS_LEGEND = "sketchpad-legend";
 
 const PEN_BG: [number, number, number] = [214, 120, 70];
 const PEN_FG: [number, number, number] = [20, 20, 24];
@@ -186,23 +201,26 @@ class Canvas {
     row.dirty = true;
   }
 
-  /** Directions the line glyph at (r, c) already connects to. */
+  /** Directions the line glyph at (r, c) already connects to.
+   *
+   *  Corners and junctions say so themselves. A straight run (`─`, `│`)
+   *  or an ASCII `+` is ambiguous: a line that ends here looks the same
+   *  as one passing through. So it only counts the sides whose neighbour
+   *  reaches back, and a stroke that turns at the end of a line makes a
+   *  corner (`┐`) rather than a tee (`┬`). */
   mask(r: number, c: number): number {
     const ch = this.get(r, c);
-    const m = GLYPH_MASK.get(ch);
-    if (m !== undefined) return m;
-    if (ch !== "+") return 0;
-    // An ASCII corner: it connects wherever a neighbour reaches back.
+    const raw = ch === "+" ? N | E | S | W : GLYPH_MASK.get(ch);
+    if (raw === undefined) return 0;
+    const straight = raw === (N | S) || raw === (E | W) || ch === "+";
+    if (!straight) return raw;
     let out = 0;
-    const up = this.get(r - 1, c);
-    const dn = this.get(r + 1, c);
-    const lf = this.get(r, c - 1);
-    const rt = this.get(r, c + 1);
-    if (up === "+" || ((GLYPH_MASK.get(up) ?? 0) & S)) out |= N;
-    if (dn === "+" || ((GLYPH_MASK.get(dn) ?? 0) & N)) out |= S;
-    if (lf === "+" || ((GLYPH_MASK.get(lf) ?? 0) & E)) out |= W;
-    if (rt === "+" || ((GLYPH_MASK.get(rt) ?? 0) & W)) out |= E;
-    return out;
+    for (const d of [N, E, S, W]) {
+      if (!(raw & d)) continue;
+      const [dr, dc] = STEP[d];
+      if (reach(this.get(r + dr, c + dc)) & OPPOSITE[d]) out |= d;
+    }
+    return out || (ch === "+" ? 0 : raw);
   }
 
   /** Join `dirs` into the line glyph at (r, c), in the given brush. */
@@ -230,6 +248,12 @@ class Canvas {
   }
 }
 
+/** The sides a glyph could possibly connect to, taken at face value. */
+function reach(ch: string): number {
+  if (ch === "+") return N | E | S | W;
+  return GLYPH_MASK.get(ch) ?? 0;
+}
+
 async function canvasFor(lo: number, hi: number): Promise<Canvas | null> {
   if (!sk) return null;
   const cv = new Canvas(sk.bid);
@@ -248,8 +272,8 @@ function brush(): Brush {
 function status(note?: string): void {
   if (!sk) return;
   const b = brush();
-  const sample = Array.from(b.glyphs);
-  const swatch = `${sample[6]}${sample[10]}${sample[12]}`;
+  const g = Array.from(b.glyphs);
+  const swatch = `${g[6]}${g[10]}${g[12]}`;
   const tool = sk.eraser
     ? editor.t("tool.eraser")
     : sk.down
@@ -264,7 +288,30 @@ function status(note?: string): void {
   } else {
     msg = editor.t("status.draw", { swatch, brush: editor.t(`brush.${b.id}`), tool, pos });
   }
-  editor.setStatus(note ? `${msg}  ·  ${note}` : msg);
+  editor.setStatus(note ? `${msg} · ${note}` : msg);
+}
+
+/** The key legend, drawn as virtual lines under the last line of the page
+ *  (so it never becomes part of the drawing). `?` hides and shows it. */
+let legendOn = true;
+async function showLegend(): Promise<void> {
+  if (!sk) return;
+  const bid = sk.bid;
+  editor.clearVirtualTextNamespace(bid, NS_LEGEND);
+  if (!legendOn) return;
+  // Under the second-to-last line: the last one is the empty margin row,
+  // and lines anchored at the very end of a buffer aren't drawn.
+  const count = editor.getBufferInfo(bid)?.line_count ?? 1;
+  const anchor = await editor.getLineStartPosition(Math.max(0, count - 2));
+  if (anchor === null || !sk) return;
+  const keys = sk.textHome !== null ? ["legend.text"] : ["legend.draw1", "legend.draw2"];
+  keys.forEach((k, i) => {
+    const text = editor.t(k);
+    editor.addVirtualLine(bid, anchor, text, {
+      fg: GHOST_FG,
+      textOverlays: [{ start: 0, end: utf8Len(text.slice(0, 12)), fg: PEN_BG, bold: true }],
+    }, false, NS_LEGEND, i);
+  });
 }
 
 /** Put the editor cursor on the pen, and paint the pen (and the pending
@@ -273,11 +320,15 @@ function status(note?: string): void {
 async function showPen(): Promise<void> {
   if (!sk) return;
   const bid = sk.bid;
+  // Keep a line under the pen, so the pen's own line always ends in a
+  // newline (virtual text past the last byte of a buffer isn't drawn).
+  await ensureRow(sk.pen.row + 1);
   editor.clearNamespace(bid, NS);
   editor.removeVirtualTextsByPrefix(bid, VT_PREFIX);
   const bg = sk.eraser ? ERASER_BG : PEN_BG;
   await paintCell(sk.pen, bg, "pen", true);
   if (sk.mark) await paintCell(sk.mark, MARK_BG, "mark", false);
+  await showLegend();
   status();
 }
 
@@ -297,10 +348,19 @@ async function paintCell(p: Pen, bg: [number, number, number], id: string, moveC
   } else {
     const lineEnd = s + utf8Len(cells.join(""));
     const gap = p.col - cells.length;
+    // padToColumn pins each piece to its column, instead of the usual
+    // space of inlay padding around virtual text.
     if (gap > 0) {
-      editor.addVirtualTextStyled(bid, `${VT_PREFIX}${id}-gap`, lineEnd, "·".repeat(gap), { fg: GHOST_FG }, true);
+      editor.addVirtualTextStyled(bid, `${VT_PREFIX}${id}-gap`, lineEnd, "·".repeat(gap), {
+        fg: GHOST_FG,
+        padToColumn: p.col,
+      }, true);
     }
-    editor.addVirtualTextStyled(bid, `${VT_PREFIX}${id}`, lineEnd, " ", { bg, fg: PEN_FG }, true);
+    editor.addVirtualTextStyled(bid, `${VT_PREFIX}${id}`, lineEnd, " ", {
+      bg,
+      fg: PEN_FG,
+      padToColumn: p.col + 1,
+    }, true);
     if (moveCursor) editor.setBufferCursor(bid, lineEnd);
   }
 }
@@ -349,17 +409,38 @@ async function enter(): Promise<void> {
     mark: null,
     textHome: null,
     strokes: 0,
+    tail: await trailingBlank(bid),
   };
   editor.setEditorMode(MODE_DRAW);
   await showPen();
 }
 
+/** The run of newlines and spaces a buffer ends with. */
+async function trailingBlank(bid: number): Promise<string> {
+  const len = editor.getBufferLength(bid);
+  const from = Math.max(0, len - 4096);
+  const tail = await editor.getBufferText(bid, from, len);
+  const m = /[ \r\n]*$/.exec(tail);
+  return m ? m[0] : "";
+}
+
+/** Give back the blank lines the pen added below the drawing. */
+async function tidyTail(bid: number, orig: string): Promise<void> {
+  const now = await trailingBlank(bid);
+  if (now.length <= orig.length || !now.endsWith(orig)) return;
+  const len = editor.getBufferLength(bid);
+  const extra = utf8Len(now) - utf8Len(orig);
+  await editor.replaceRange(bid, len - utf8Len(now), len - utf8Len(now) + extra, "");
+}
+
 function leave(announce: boolean): void {
   if (!sk) return;
   const bid = sk.bid;
+  void tidyTail(bid, sk.tail);
   const strokes = sk.strokes;
   editor.clearNamespace(bid, NS);
   editor.removeVirtualTextsByPrefix(bid, VT_PREFIX);
+  editor.clearVirtualTextNamespace(bid, NS_LEGEND);
   const mode = editor.getEditorMode();
   if (mode === MODE_DRAW || mode === MODE_TEXT) editor.setEditorMode(null);
   sk = null;
@@ -370,7 +451,7 @@ async function sketchpad_toggle(): Promise<void> {
   if (sk) leave(true);
   else await enter();
 }
-registerHandler("sketchpad_toggle", sketchpad_toggle);
+registerHandler("sketchpad_toggle", serial(sketchpad_toggle));
 
 // ---------------------------------------------------------------------------
 // Drawing
@@ -422,21 +503,21 @@ async function glide(dir: Dir): Promise<void> {
   await showPen();
 }
 
-registerHandler("sketchpad_up", () => stroke(N));
-registerHandler("sketchpad_down", () => stroke(S));
-registerHandler("sketchpad_left", () => stroke(W));
-registerHandler("sketchpad_right", () => stroke(E));
-registerHandler("sketchpad_move_up", () => glide(N));
-registerHandler("sketchpad_move_down", () => glide(S));
-registerHandler("sketchpad_move_left", () => glide(W));
-registerHandler("sketchpad_move_right", () => glide(E));
+registerHandler("sketchpad_up", serial(() => stroke(N)));
+registerHandler("sketchpad_down", serial(() => stroke(S)));
+registerHandler("sketchpad_left", serial(() => stroke(W)));
+registerHandler("sketchpad_right", serial(() => stroke(E)));
+registerHandler("sketchpad_move_up", serial(() => glide(N)));
+registerHandler("sketchpad_move_down", serial(() => glide(S)));
+registerHandler("sketchpad_move_left", serial(() => glide(W)));
+registerHandler("sketchpad_move_right", serial(() => glide(E)));
 
 async function sketchpad_pen(): Promise<void> {
   if (!stillHere() || !sk) return;
   sk.down = !sk.down;
   await showPen();
 }
-registerHandler("sketchpad_pen", sketchpad_pen);
+registerHandler("sketchpad_pen", serial(sketchpad_pen));
 
 async function sketchpad_brush(): Promise<void> {
   if (!stillHere() || !sk) return;
@@ -444,7 +525,7 @@ async function sketchpad_brush(): Promise<void> {
   sk.eraser = false;
   await showPen();
 }
-registerHandler("sketchpad_brush", sketchpad_brush);
+registerHandler("sketchpad_brush", serial(sketchpad_brush));
 
 async function sketchpad_eraser(): Promise<void> {
   if (!stillHere() || !sk) return;
@@ -452,7 +533,7 @@ async function sketchpad_eraser(): Promise<void> {
   if (sk.eraser) sk.down = true;
   await showPen();
 }
-registerHandler("sketchpad_eraser", sketchpad_eraser);
+registerHandler("sketchpad_eraser", serial(sketchpad_eraser));
 
 async function sketchpad_erase_here(): Promise<void> {
   if (!stillHere() || !sk) return;
@@ -463,7 +544,7 @@ async function sketchpad_erase_here(): Promise<void> {
   }
   await showPen();
 }
-registerHandler("sketchpad_erase_here", sketchpad_erase_here);
+registerHandler("sketchpad_erase_here", serial(sketchpad_erase_here));
 
 async function sketchpad_arrow(): Promise<void> {
   if (!stillHere() || !sk) return;
@@ -476,7 +557,7 @@ async function sketchpad_arrow(): Promise<void> {
   }
   await showPen();
 }
-registerHandler("sketchpad_arrow", sketchpad_arrow);
+registerHandler("sketchpad_arrow", serial(sketchpad_arrow));
 
 /** First press marks a corner; the second draws the rectangle between the
  *  mark and the pen, joining into any lines it crosses. */
@@ -526,14 +607,14 @@ async function sketchpad_box(): Promise<void> {
   await showPen();
   status(editor.t("note.box_done", { w: String(c1 - c0 + 1), h: String(r1 - r0 + 1) }));
 }
-registerHandler("sketchpad_box", sketchpad_box);
+registerHandler("sketchpad_box", serial(sketchpad_box));
 
 async function sketchpad_undo(): Promise<void> {
   if (!stillHere() || !sk) return;
   editor.executeAction("undo");
   await showPen();
 }
-registerHandler("sketchpad_undo", sketchpad_undo);
+registerHandler("sketchpad_undo", serial(sketchpad_undo));
 
 async function sketchpad_escape(): Promise<void> {
   if (!sk) return;
@@ -545,18 +626,20 @@ async function sketchpad_escape(): Promise<void> {
   }
   leave(true);
 }
-registerHandler("sketchpad_escape", sketchpad_escape);
+registerHandler("sketchpad_escape", serial(sketchpad_escape));
 
 function sketchpad_quit(): void {
   leave(true);
 }
-registerHandler("sketchpad_quit", sketchpad_quit);
+registerHandler("sketchpad_quit", serial(sketchpad_quit));
 
 async function sketchpad_help(): Promise<void> {
   if (!stillHere()) return;
-  editor.setStatus(editor.t("status.help"));
+  legendOn = !legendOn;
+  await showLegend();
+  status();
 }
-registerHandler("sketchpad_help", sketchpad_help);
+registerHandler("sketchpad_help", serial(sketchpad_help));
 
 // ---------------------------------------------------------------------------
 // Labels: type over the page in replace mode
@@ -569,7 +652,7 @@ async function sketchpad_text(): Promise<void> {
   editor.setEditorMode(MODE_TEXT);
   await showPen();
 }
-registerHandler("sketchpad_text", sketchpad_text);
+registerHandler("sketchpad_text", serial(sketchpad_text));
 
 async function sketchpad_text_done(): Promise<void> {
   if (!sk) return;
@@ -577,7 +660,7 @@ async function sketchpad_text_done(): Promise<void> {
   editor.setEditorMode(MODE_DRAW);
   await showPen();
 }
-registerHandler("sketchpad_text_done", sketchpad_text_done);
+registerHandler("sketchpad_text_done", serial(sketchpad_text_done));
 
 async function typeChars(text: string): Promise<void> {
   if (!stillHere() || !sk) return;
@@ -603,7 +686,7 @@ async function sketchpad_text_back(): Promise<void> {
   }
   await showPen();
 }
-registerHandler("sketchpad_text_back", sketchpad_text_back);
+registerHandler("sketchpad_text_back", serial(sketchpad_text_back));
 
 async function sketchpad_text_newline(): Promise<void> {
   if (!stillHere() || !sk) return;
@@ -612,20 +695,20 @@ async function sketchpad_text_newline(): Promise<void> {
   sk.pen = { row: sk.pen.row + 1, col: home };
   await showPen();
 }
-registerHandler("sketchpad_text_newline", sketchpad_text_newline);
+registerHandler("sketchpad_text_newline", serial(sketchpad_text_newline));
 
 function sketchpad_ignore(): void {
   status(editor.t("note.unbound"));
 }
-registerHandler("sketchpad_ignore", sketchpad_ignore);
+registerHandler("sketchpad_ignore", serial(sketchpad_ignore));
 
 // Printable keys. In the text sub-mode they are typed over the page; in
 // the drawing mode an unbound letter just reminds you of the keys.
-function mode_text_input(args: { text: string }): void {
+function mode_text_input(args: { text: string }): Promise<void> | void {
   if (!sk || !args?.text) return;
   const mode = editor.getEditorMode();
-  if (mode === MODE_TEXT) void typeChars(args.text);
-  else if (mode === MODE_DRAW) sketchpad_ignore();
+  if (mode === MODE_TEXT) return serial(() => typeChars(args.text))();
+  if (mode === MODE_DRAW) sketchpad_ignore();
 }
 registerHandler("mode_text_input", mode_text_input);
 
