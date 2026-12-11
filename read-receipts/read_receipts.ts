@@ -27,6 +27,7 @@ type Cls = "R" | "S" | "U" | "N" | "-";
 
 interface FileRecord {
   v: 1;
+  path: string;
   base: number; // epoch seconds the file was first tracked
   // line-content hash -> [seconds of attention, epoch seconds first seen]
   h: Record<string, [number, number]>;
@@ -42,7 +43,7 @@ interface Doc {
   cls: Cls[];
   rec: FileRecord;
   dirty: boolean;
-  typedAt: number;
+  typed: Set<number>; // lines you typed on since the last settle
 }
 
 const NS_GUTTER = "read-receipts";
@@ -53,13 +54,13 @@ const PANEL_MODE = "read-receipts-report";
 const PANEL_NAME = "*Read Receipts*";
 const TICK_MS = 1000;
 const SETTLE_MS = 350;
-const SAVE_EVERY_MS = 15_000;
+const SAVE_EVERY_MS = 5_000;
 const MAX_TRACK_BYTES = 2 * 1024 * 1024;
 const FOCUS_RADIUS = 4; // lines around the cursor get extra attention
 const FOCUS_WEIGHT = 3;
 
 const COLOR: Record<Exclude<Cls, "-">, [number, number, number]> = {
-  R: [88, 150, 104],
+  R: [96, 170, 112],
   S: [226, 172, 62],
   U: [226, 86, 86],
   N: [176, 128, 250],
@@ -68,11 +69,13 @@ const SYMBOL: Record<Exclude<Cls, "-">, string> = { R: "│", S: "╎", U: "┃"
 const SPOT_BG: Record<Exclude<Cls, "-">, [number, number, number] | null> = {
   R: null,
   S: [70, 54, 18],
-  U: [78, 28, 30],
-  N: [56, 34, 92],
+  U: [92, 26, 32],
+  N: [62, 34, 104],
 };
 
 const docs = new Map<number, Doc>();
+const tooBig = new Set<number>(); // buffers we've already said no to
+const loading = new Set<number>();
 let gutter = true;
 let spotlight = false;
 let lastActivity = Date.now();
@@ -139,8 +142,10 @@ function splitLines(text: string): string[] {
   return ls;
 }
 
+// State keys must be a single path component, so the path is hashed (both
+// ways round, to make collisions vanishingly unlikely) and kept in the record.
 function stateKey(path: string): string {
-  return "f:" + path;
+  return "f" + fnv(path) + fnv(path.split("").reverse().join(""));
 }
 
 function loadRecord(path: string): FileRecord | null {
@@ -149,7 +154,7 @@ function loadRecord(path: string): FileRecord | null {
   if (!raw) return null;
   try {
     const r = JSON.parse(raw) as FileRecord;
-    if (r && r.v === 1 && typeof r.base === "number" && r.h) return r;
+    if (r && r.v === 1 && r.path === path && typeof r.base === "number" && r.h) return r;
   } catch (_e) {
     // fall through: a corrupt record starts over
   }
@@ -162,6 +167,7 @@ function saveRecord(d: Doc): void {
   const live: Record<string, [number, number]> = {};
   for (const k of d.keys) if (k && d.rec.h[k]) live[k] = d.rec.h[k];
   d.rec.h = live;
+  d.rec.path = d.path;
   d.rec.sum = { ...tally(d), at: nowSec() };
   editor.stateSet(STATE_NS, stateKey(d.path), JSON.stringify(d.rec));
   d.dirty = false;
@@ -198,9 +204,10 @@ function classify(d: Doc, i: number): Cls {
   const e = d.rec.h[k];
   if (!e) return "U";
   if (e[0] >= d.need[i]) return "R";
-  if (e[0] >= 0.15) return "S";
-  // Arrived after the file was first tracked → changed under you.
-  return e[1] > d.rec.base + 2 ? "N" : "U";
+  // Arrived after the file was first tracked → changed under you. It stays
+  // "new" until it has been properly read, not just scrolled past.
+  if (e[1] > d.rec.base + 2) return "N";
+  return e[0] >= 0.15 ? "S" : "U";
 }
 
 function tally(d: Doc): { total: number; read: number; skim: number; unread: number; fresh: number } {
@@ -226,16 +233,26 @@ function trackable(bufferId: number): boolean {
 async function ensure(bufferId: number): Promise<Doc | null> {
   const existing = docs.get(bufferId);
   if (existing) return existing;
-  if (!trackable(bufferId)) return null;
+  if (!trackable(bufferId) || tooBig.has(bufferId) || loading.has(bufferId)) return null;
+  loading.add(bufferId);
+  try {
+    return await load(bufferId);
+  } finally {
+    loading.delete(bufferId);
+  }
+}
+
+async function load(bufferId: number): Promise<Doc | null> {
   const path = editor.getBufferPath(bufferId);
   const text = await editor.getBufferText(bufferId);
   if (docs.has(bufferId)) return docs.get(bufferId)!;
   if (blen(text) > MAX_TRACK_BYTES) {
+    tooBig.add(bufferId);
     editor.setStatus(editor.t("status.too_big"));
     return null;
   }
-  const rec = loadRecord(path) ?? { v: 1 as const, base: nowSec(), h: {} };
-  const d: Doc = { path, text: "", keys: [], need: [], cls: [], rec, dirty: false, typedAt: 0 };
+  const rec = loadRecord(path) ?? { v: 1 as const, path, base: nowSec(), h: {} };
+  const d: Doc = { path, text: "", keys: [], need: [], cls: [], rec, dirty: false, typed: new Set() };
   indexText(d, text);
   docs.set(bufferId, d);
   const before = tally(d);
@@ -405,14 +422,15 @@ registerHandler("read_receipts_settle", async () => {
     const text = await editor.getBufferText(id);
     if (text === d.text) continue;
     indexText(d, text);
-    // You wrote the line you're on: that's a receipt.
-    if (Date.now() - d.typedAt < 2000 && editor.getActiveBufferId() === id) {
-      const line = editor.getPrimaryCursor()?.line ?? null;
-      if (line !== null && d.keys[line]) {
-        const e = d.rec.h[d.keys[line]];
-        if (e) e[0] = Math.max(e[0], d.need[line]);
-      }
+    // You wrote the lines you typed on: that's a receipt. (Pastes don't count.)
+    const cursor = editor.getActiveBufferId() === id ? editor.getPrimaryCursor()?.line ?? null : null;
+    if (cursor !== null && d.typed.size > 0) d.typed.add(cursor);
+    for (const line of d.typed) {
+      if (line < 0 || line >= d.keys.length || !d.keys[line]) continue;
+      const e = d.rec.h[d.keys[line]];
+      if (e) e[0] = Math.max(e[0], d.need[line]);
     }
+    d.typed.clear();
     paint(id);
   }
 });
@@ -422,16 +440,23 @@ function scheduleSettle(bufferId: number): void {
   if (settleTimer === null) settleTimer = editor.setTimeout(SETTLE_MS, "read_receipts_settle");
 }
 
+/** One keystroke's worth: a character, Enter with auto-indent, an indent. */
+function looksTyped(text: string): boolean {
+  return [...text].length <= 2 || /^\r?\n[ \t]*$/.test(text) || /^[ \t]{1,8}$/.test(text);
+}
+function touch(d: Doc, from: number, to: number): void {
+  for (let l = from; l <= Math.min(to, from + 2); l++) d.typed.add(l);
+}
 editor.on("after_insert", (e) => {
   const d = docs.get(e.buffer_id);
   if (!d) return;
-  d.typedAt = Date.now();
+  if (looksTyped(e.text)) touch(d, e.start_line, e.end_line);
   poke();
 });
 editor.on("after_delete", (e) => {
   const d = docs.get(e.buffer_id);
   if (!d) return;
-  d.typedAt = Date.now();
+  if ([...e.deleted_text].length <= 2) touch(d, e.start_line, e.start_line);
   poke();
 });
 editor.on("buffer_modified", (e) => {
@@ -445,7 +470,7 @@ editor.on("after_file_revert", async (e) => {
   const text = await editor.getBufferText(e.buffer_id);
   if (text === d.text) return;
   const before = tally(d).fresh;
-  d.typedAt = 0; // not typed by you
+  d.typed.clear(); // not typed by you
   indexText(d, text);
   paint(e.buffer_id);
   const added = tally(d).fresh - before;
@@ -478,6 +503,7 @@ editor.on("buffer_closed", (e) => {
   const d = docs.get(e.buffer_id);
   if (d && d.dirty) saveRecord(d);
   docs.delete(e.buffer_id);
+  tooBig.delete(e.buffer_id);
 });
 
 // ─── Report ─────────────────────────────────────────────────────────────────
@@ -495,11 +521,14 @@ interface Row {
 function collectRows(): Row[] {
   const rows = new Map<string, Row>();
   for (const key of editor.stateKeys(STATE_NS)) {
-    if (!key.startsWith("f:")) continue;
-    const path = key.slice(2);
-    const r = loadRecord(path);
-    if (!r || !r.sum) continue;
-    rows.set(path, { path, ...r.sum, open: false });
+    const raw = editor.stateGet(STATE_NS, key);
+    if (!raw) continue;
+    try {
+      const r = JSON.parse(raw) as FileRecord;
+      if (r && r.v === 1 && r.path && r.sum) rows.set(r.path, { path: r.path, ...r.sum, open: false });
+    } catch (_e) {
+      // skip unreadable records
+    }
   }
   for (const d of docs.values()) {
     if (!d.path) continue;
@@ -535,7 +564,8 @@ function reportEntries(): TextPropertyEntry[] {
   const rows = collectRows();
   const out: TextPropertyEntry[] = [];
   out.push({ text: " ◉ " + editor.t("report.title") + "\n", style: { fg: COLOR.R, bold: true } });
-  out.push({ text: " " + editor.t("report.subtitle") + "\n\n", style: { fg: dim, italic: true } });
+  out.push({ text: " " + editor.t("report.subtitle") + "\n", style: { fg: dim, italic: true } });
+  out.push({ text: " " + editor.t("report.subtitle2") + "\n\n", style: { fg: dim, italic: true } });
   if (rows.length === 0) {
     out.push({ text: " " + editor.t("report.empty") + "\n", style: { fg: dim } });
     return out;
@@ -567,8 +597,9 @@ function reportEntries(): TextPropertyEntry[] {
     for (const b of bar(r, 24)) out.push({ ...b, properties: props });
     out.push({ text: " " + String(p).padStart(3) + "%", style: { bold: true }, properties: props });
     const notes: string[] = [];
-    if (r.unread > 0) notes.push(editor.t("report.unread", { n: String(r.unread) }));
     if (r.fresh > 0) notes.push(editor.t("report.new", { n: String(r.fresh) }));
+    if (r.unread > 0) notes.push(editor.t("report.unread", { n: String(r.unread) }));
+    if (r.skim > 0) notes.push(editor.t("report.skim", { n: String(r.skim) }));
     if (notes.length === 0) notes.push(editor.t("report.all_read"));
     out.push({
       text: "  " + notes.join(" · ") + "\n",
@@ -604,7 +635,7 @@ registerHandler("read_receipts_report", async () => {
     editingDisabled: true,
     showLineNumbers: false,
     direction: "vertical",
-    ratio: 0.45,
+    ratio: 0.5,
     lineWrap: false,
     entries,
   });
@@ -702,7 +733,7 @@ registerHandler("read_receipts_forget", async () => {
     return;
   }
   forgetArmedFor = null;
-  d.rec = { v: 1, base: nowSec(), h: {} };
+  d.rec = { v: 1, path: d.path, base: nowSec(), h: {} };
   indexText(d, d.text);
   saveRecord(d);
   paint(bufferId);

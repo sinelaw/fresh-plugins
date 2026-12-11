@@ -17,9 +17,9 @@
     "kind.skim": "skimmed",
     "kind.new": "new since you read",
     "report.title": "Read Receipts",
-    "report.subtitle": "Lines that have been on your screen long enough to read. A mirror, not a proof.",
+    "report.subtitle": "Lines that have been on screen long enough to read.",
     "report.overall": "%{pct}% read — %{read} of %{total} lines across %{files} files",
-    "report.overall_new": "%{n} lines changed after you'd opened the file and haven't been read since",
+    "report.overall_new": "Changed after you'd opened the file, not re-read yet: %{n}",
     "report.unread": "%{n} unread",
     "report.new": "%{n} new",
     "report.all_read": "all read",
@@ -31,8 +31,8 @@
     "legend.unread": "unread",
     "status.too_big": "Read Receipts: file too large to track (over 2 MB)",
     "status.not_tracked": "Read Receipts: this buffer isn't a file, nothing to track",
-    "status.changed_since": "Read Receipts: %{n} lines changed since you last read this file",
-    "status.changed_on_disk": "Read Receipts: %{n} lines changed on disk — not read yet",
+    "status.changed_since": "Read Receipts: changed since you last read this file: %{n}",
+    "status.changed_on_disk": "Read Receipts: changed on disk, not read yet: %{n}",
     "status.report": "Read Receipts: Enter opens a file at its first unread line, q closes",
     "status.jumped": "Read Receipts: %{kind}, lines %{from}–%{to}",
     "status.all_read": "Read Receipts: every line in this file has a receipt",
@@ -41,6 +41,8 @@
     "status.gutter_on": "Read Receipts: gutter marks on",
     "status.gutter_off": "Read Receipts: gutter marks off",
     "status.forget_confirm": "Read Receipts: run again within 5 seconds to forget this file's receipts",
-    "status.forgot": "Read Receipts: receipts forgotten for this file"
+    "status.forgot": "Read Receipts: receipts forgotten for this file",
+    "report.subtitle2": "A mirror for \"have I looked at this?\", not a proof.",
+    "report.skim": "%{n} skimmed"
   }
 }
