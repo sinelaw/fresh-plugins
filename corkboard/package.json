@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "corkboard",
+  "version": "0.1.0",
+  "description": "A Scrivener-style corkboard for your manuscript: every scene as an index card, chapters as rows, drag cards to reorder the draft",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["writing", "fiction", "novel", "screenplay", "fountain", "outline", "scenes", "index-cards", "markdown"],
+  "fresh": {
+    "min_version": "0.5.11",
+    "entry": "corkboard.ts"
+  }
+}
