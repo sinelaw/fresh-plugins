@@ -644,9 +644,10 @@ editor.on("viewport_changed", (d) => {
 editor.on("after_file_save", (d) => {
   // Saving the bible re-reads it and re-lights every chapter that uses it.
   if (!bibles.has(d.path) && !isBibleFile(d.path)) return;
+  bibles.clear();
   bibleOfDir.clear();
   loadBible(d.path, true);
-  for (const [id, st] of states) if (st.bible === d.path) void refresh(id);
+  for (const [id] of states) void refresh(id);
   for (const b of editor.listBuffers()) {
     if (!b.is_virtual && b.path && !states.has(b.id)) autoEnable(b.id, b.path);
   }
