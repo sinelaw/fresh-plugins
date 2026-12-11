@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "blackout",
+  "version": "0.1.0",
+  "description": "Blackout poetry in your editor: keep the words you choose from any page and ink out the rest, then export the poem and the inked page",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["writing", "poetry", "blackout", "erasure", "found-poetry", "creative", "prose"],
+  "fresh": {
+    "min_version": "0.5.0",
+    "entry": "blackout.ts"
+  }
+}
