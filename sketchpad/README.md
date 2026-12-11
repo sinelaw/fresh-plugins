@@ -66,8 +66,9 @@ draw.
 - Each cell's line glyph is read back as the set of directions it connects to
   (north, east, south, west), across all brushes. A stroke adds a direction to
   the cell it leaves and the opposite one to the cell it enters, and the cell is
-  redrawn with the glyph for the combined set in the current brush. ASCII `+`
-  corners work out their connections from their neighbours.
+  redrawn with the glyph for the combined set in the current brush. A straight
+  run (`─`, `│`) or an ASCII `+` only counts the sides whose neighbour reaches
+  back, so turning at the end of a line makes a corner (`┐`), not a tee (`┬`).
 - Every stroke is a single `replaceRange` edit, so undo walks back one stroke at
   a time and other plugins see an ordinary edit. Keys are applied strictly in
   order, so holding an arrow key down draws a clean line.
