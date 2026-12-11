@@ -43,6 +43,7 @@ while you are in another buffer and resumes when you come back.
 |---|---|---|
 | `feed_on_save` | `true` | Drop food into the tank every time you save |
 | `bubbles_on_typing` | `true` | Send a bubble up from the line you are typing on |
+| `swim_on_blank_lines` | `false` | Let fish cross empty lines too. Fresh 0.5.10 drops the line number of an empty line that carries end-of-line virtual text, so this stays off until a Fresh release fixes that |
 
 Set them under *Settings → Plugin Settings → aquarium*, or in `config.json`:
 
@@ -53,7 +54,10 @@ Set them under *Settings → Plugin Settings → aquarium*, or in `config.json`:
 ## Notes
 
 - Fish only swim where there is open water: to the right of a line's text,
-  inside the window. A line that wraps is solid rock.
+  inside the window. A line that wraps is solid rock, and so (by default) is
+  an empty line — see `swim_on_blank_lines`.
+
+![Fish, a jellyfish and a passing shark around Rust code](screenshots/code.png)
 - The line your cursor sits at the end of is kept clear, so the cursor is
   never pushed out past a fish.
 - Inspired by Kirk Baucom's [asciiquarium](https://github.com/cmatsuoka/asciiquarium).

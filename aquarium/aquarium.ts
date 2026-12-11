@@ -38,7 +38,7 @@ const FISH: Species[] = [
 ];
 
 const SHARK: Species = {
-  sprite: ["        __", "\\______/  \\______", "/____________ °__>", "        \\_/"],
+  sprite: ["         __", "\\_______/  \\_____", " >_____________ °_\\", "/"],
   speed: [1.0, 1.3],
   weight: 0,
 };
@@ -240,7 +240,9 @@ async function measureOnce(t: Tank): Promise<void> {
     const visibleEnd = w - vp.leftColumn;
     let anchor = -1;
     let before = true;
-    if (!last) {
+    if (line.length === 0 && !blankLines()) {
+      anchor = -1; // see `swim_on_blank_lines`
+    } else if (!last) {
       anchor = eol; // the newline
     } else if (line.length > 0) {
       // Final line with no newline: hang the creatures after its last char.
@@ -301,7 +303,7 @@ function plantWeeds(t: Tank): void {
   for (let i = 0; i < n; i++) {
     t.weeds.push({
       x: irand(Math.floor(W * 0.35), W - 3),
-      h: irand(2, Math.min(6, Math.floor(H / 2))),
+      h: irand(3, Math.max(3, Math.min(8, Math.floor(H / 2)))),
       phase: irand(0, 1),
     });
   }
@@ -344,18 +346,25 @@ function spawnFish(t: Tank, species: Species | null, anywhere: boolean): Fish | 
   };
 }
 
+/** Open water across rows y..y+h-1, or -1 if any of them is solid. */
+function openWater(t: Tank, y: number, h: number): number {
+  let open = 0;
+  for (let k = 0; k < h; k++) {
+    const r = t.rows[y + k];
+    if (!r || r.anchor < 0) return -1;
+    open += Math.max(0, t.width - r.textEnd);
+  }
+  return open;
+}
+
 /** Prefer rows with open water, so fish are not all hidden behind text. */
 function pickRow(t: Tank, h: number): number {
   const H = t.rows.length;
   let best = irand(0, Math.max(0, H - h));
   let bestOpen = -1;
-  for (let tries = 0; tries < 4; tries++) {
+  for (let tries = 0; tries < 8; tries++) {
     const y = irand(0, Math.max(0, H - h));
-    let open = 0;
-    for (let k = 0; k < h; k++) {
-      const r = t.rows[y + k];
-      if (r && r.anchor >= 0) open += t.width - r.textEnd;
-    }
+    const open = openWater(t, y, h) + Math.random() * 30;
     if (open > bestOpen) {
       bestOpen = open;
       best = y;
@@ -414,10 +423,10 @@ function step(t: Tank): void {
       if (--f.bobble <= 0) {
         f.bobble = irand(30, 90);
         const ny = f.y + (Math.random() < 0.5 ? -1 : 1);
-        if (ny >= 0 && ny + f.rows.length <= H) f.y = ny;
+        if (ny >= 0 && ny + f.rows.length <= H && openWater(t, ny, f.rows.length) >= 0) f.y = ny;
       }
     }
-    if (!f.shark && Math.random() < 0.012) {
+    if (!f.shark && Math.random() < 0.004) {
       const mouth = f.dir === 1 ? f.x + f.w : f.x - 1;
       t.bubbles.push({ x: Math.round(mouth), y: f.y, age: 0 });
     }
@@ -747,13 +756,26 @@ editor.defineConfigBoolean("feed_on_save", {
   default: true,
   description: "Drop food into the aquarium every time you save.",
 });
+editor.defineConfigBoolean("swim_on_blank_lines", {
+  default: false,
+  description:
+    "Let fish swim across empty lines too. Needs a Fresh build where an empty line with end-of-line virtual text keeps its line number; on older builds those lines lose their number.",
+});
 editor.defineConfigBoolean("bubbles_on_typing", {
   default: true,
   description: "Send a bubble up from the line you are typing on.",
 });
 
-function settings(): { feed_on_save?: boolean; bubbles_on_typing?: boolean } {
-  return (editor.getPluginConfig() ?? {}) as { feed_on_save?: boolean; bubbles_on_typing?: boolean };
+interface Settings {
+  feed_on_save?: boolean;
+  bubbles_on_typing?: boolean;
+  swim_on_blank_lines?: boolean;
+}
+function settings(): Settings {
+  return (editor.getPluginConfig() ?? {}) as Settings;
+}
+function blankLines(): boolean {
+  return settings().swim_on_blank_lines === true;
 }
 function feedOnSave(): boolean {
   return settings().feed_on_save !== false;

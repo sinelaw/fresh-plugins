@@ -8,7 +8,7 @@
     "cmd.add_fish_desc": "Release one more fish into the aquarium",
     "cmd.shark": "Aquarium: Release the Shark",
     "cmd.shark_desc": "Send a shark across the aquarium",
-    "status.on": "Aquarium: %{n} fish swimming. Save to feed them; run Aquarium: Toggle again to drain the tank.",
+    "status.on": "Aquarium: %{n} fish swimming — save to feed them",
     "status.off": "Aquarium: tank drained. The fish are safe.",
     "status.no_buffer": "Aquarium: this pane cannot hold water — open a file first.",
     "status.not_running": "Aquarium: no tank here yet. Run Aquarium: Toggle first.",
