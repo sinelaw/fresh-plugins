@@ -104,6 +104,10 @@ interface Sketch {
 
 let sk: Sketch | null = null;
 
+// The window of lines the last stroke wrote, still accurate right after
+// that stroke; lets the pen be repainted without another round trip.
+let fresh: Canvas | null = null;
+
 // Every key is a read-modify-write of the page, and the buffer calls are
 // asynchronous, so keys are applied strictly one after another: a fast
 // typist (or a held arrow key) never has two strokes reading the same
@@ -244,7 +248,31 @@ class Canvas {
     }
     const first = this.rows.get(lo)!;
     const last = this.rows.get(hi)!;
-    return await editor.replaceRange(this.bid, first.start, last.start + last.bytes, parts.join("\n"));
+    lastEditedRow = Math.max(lastEditedRow, hi);
+    const text = parts.join("\n");
+    const ok = await editor.replaceRange(this.bid, first.start, last.start + last.bytes, text);
+    if (ok) {
+      // Bring the window up to date with what is now in the buffer, so the
+      // pen can be painted without asking for the lines again.
+      const delta = utf8Len(text) - (last.start + last.bytes - first.start);
+      let off = first.start;
+      for (let r = lo; r <= hi; r++) {
+        const row = this.rows.get(r)!;
+        if (row.dirty) row.cells = Array.from(rtrim(row.cells.join("")));
+        row.start = off;
+        row.bytes = utf8Len(row.cells.join("")) + (row.cr ? 1 : 0);
+        row.dirty = false;
+        off += row.bytes + 1;
+      }
+      for (const [r, row] of this.rows) if (r > hi) row.start += delta;
+      fresh = this;
+    }
+    return ok;
+  }
+
+  line(r: number): { start: number; cells: string[] } | null {
+    const row = this.rows.get(r);
+    return row ? { start: row.start, cells: row.cells } : null;
   }
 }
 
@@ -294,15 +322,24 @@ function status(note?: string): void {
 /** The key legend, drawn as virtual lines under the last line of the page
  *  (so it never becomes part of the drawing). `?` hides and shows it. */
 let legendOn = true;
+let legendKey = "";
+let lastEditedRow = -1; // lowest-down row a stroke rewrote since the legend was drawn
 async function showLegend(): Promise<void> {
   if (!sk) return;
   const bid = sk.bid;
-  editor.clearVirtualTextNamespace(bid, NS_LEGEND);
-  if (!legendOn) return;
   // Under the second-to-last line: the last one is the empty margin row,
   // and lines anchored at the very end of a buffer aren't drawn.
   const count = editor.getBufferInfo(bid)?.line_count ?? 1;
-  const anchor = await editor.getLineStartPosition(Math.max(0, count - 2));
+  // Redraw only when it would land somewhere else or say something else.
+  const key = `${bid}:${count}:${legendOn}:${sk.textHome !== null}`;
+  const anchorRow = Math.max(0, count - 2);
+  // A stroke that rewrote the anchor line may have taken the legend with it.
+  if (key === legendKey && lastEditedRow < anchorRow) return;
+  legendKey = key;
+  lastEditedRow = -1;
+  editor.clearVirtualTextNamespace(bid, NS_LEGEND);
+  if (!legendOn) return;
+  const anchor = await editor.getLineStartPosition(anchorRow);
   if (anchor === null || !sk) return;
   const keys = sk.textHome !== null ? ["legend.text"] : ["legend.draw1", "legend.draw2"];
   keys.forEach((k, i) => {
@@ -320,26 +357,43 @@ async function showLegend(): Promise<void> {
 async function showPen(): Promise<void> {
   if (!sk) return;
   const bid = sk.bid;
+  const cv = fresh;
+  fresh = null;
   // Keep a line under the pen, so the pen's own line always ends in a
   // newline (virtual text past the last byte of a buffer isn't drawn).
-  await ensureRow(sk.pen.row + 1);
+  if (!cv || !cv.line(sk.pen.row + 1)) await ensureRow(sk.pen.row + 1);
   editor.clearNamespace(bid, NS);
   editor.removeVirtualTextsByPrefix(bid, VT_PREFIX);
   const bg = sk.eraser ? ERASER_BG : PEN_BG;
-  await paintCell(sk.pen, bg, "pen", true);
-  if (sk.mark) await paintCell(sk.mark, MARK_BG, "mark", false);
+  await paintCell(sk.pen, bg, "pen", true, cv);
+  if (sk.mark) await paintCell(sk.mark, MARK_BG, "mark", false, cv);
   await showLegend();
   status();
 }
 
-async function paintCell(p: Pen, bg: [number, number, number], id: string, moveCursor: boolean): Promise<void> {
+async function paintCell(
+  p: Pen,
+  bg: [number, number, number],
+  id: string,
+  moveCursor: boolean,
+  cv: Canvas | null,
+): Promise<void> {
   if (!sk) return;
   const bid = sk.bid;
-  const s = await editor.getLineStartPosition(p.row);
-  const e = await editor.getLineEndPosition(p.row);
-  if (s === null || e === null) return;
-  const text = await editor.getBufferText(bid, s, e);
-  const cells = Array.from(text.endsWith("\r") ? text.slice(0, -1) : text);
+  let s: number;
+  let cells: string[];
+  const known = cv ? cv.line(p.row) : null;
+  if (known) {
+    s = known.start;
+    cells = known.cells;
+  } else {
+    const ls = await editor.getLineStartPosition(p.row);
+    const le = await editor.getLineEndPosition(p.row);
+    if (ls === null || le === null) return;
+    const text = await editor.getBufferText(bid, ls, le);
+    s = ls;
+    cells = Array.from(text.endsWith("\r") ? text.slice(0, -1) : text);
+  }
   if (p.col < cells.length) {
     const at = s + utf8Len(cells.slice(0, p.col).join(""));
     const w = utf8Len(cells[p.col]);
@@ -441,6 +495,7 @@ function leave(announce: boolean): void {
   editor.clearNamespace(bid, NS);
   editor.removeVirtualTextsByPrefix(bid, VT_PREFIX);
   editor.clearVirtualTextNamespace(bid, NS_LEGEND);
+  legendKey = "";
   const mode = editor.getEditorMode();
   if (mode === MODE_DRAW || mode === MODE_TEXT) editor.setEditorMode(null);
   sk = null;
@@ -760,6 +815,10 @@ editor.defineMode(
     ["Down", "sketchpad_move_down"],
     ["Left", "sketchpad_move_left"],
     ["Right", "sketchpad_move_right"],
+    ["S-Up", "sketchpad_move_up"],
+    ["S-Down", "sketchpad_move_down"],
+    ["S-Left", "sketchpad_move_left"],
+    ["S-Right", "sketchpad_move_right"],
     ["Tab", "sketchpad_ignore"],
   ],
   false,

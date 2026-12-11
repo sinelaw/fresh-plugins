@@ -13,7 +13,7 @@
     "status.draw": "✎ %{swatch} %{brush} · %{tool} · %{pos}",
     "status.box": "✎ ▭ box %{from} → %{pos} · r draws it",
     "status.text": "✎ text at %{pos} · Esc to draw",
-    "status.left": "Sketchpad: put the pen down (%{n} strokes). Toggle Drawing to pick it up again",
+    "status.left": "Sketchpad off · %{n} strokes",
     "note.edge": "edge of the page",
     "note.box_tiny": "box needs two different corners",
     "note.box_done": "drew a %{w}×%{h} box",

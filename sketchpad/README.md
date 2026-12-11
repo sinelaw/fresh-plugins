@@ -32,7 +32,12 @@ that any editor, terminal or `git diff` shows the same way.
 
 Run **Sketchpad: Toggle Drawing** from the command palette (`Ctrl+P`). The pen
 starts where your cursor is and is shown as an orange cell; the status bar shows
-the brush, the tool and the pen position.
+the brush, the tool and the pen position, and a key legend is drawn under the
+last line of the page (it is not part of the text).
+
+![Drawing a plot web in a markdown notes file](screenshots/diagram.png)
+
+![Typing a label anywhere on the page](screenshots/label.png)
 
 | Key | What it does |
 |---|---|
@@ -42,11 +47,11 @@ the brush, the tool and the pen position.
 | `b` | Next brush: light `┌─┐`, rounded `╭─╮`, heavy `┏━┓`, double `╔═╗`, ascii `+-+` |
 | `r` … `r` | Mark one corner, move, press `r` again: a rectangle between the two (`Esc` cancels) |
 | `a` | Arrowhead at the pen, pointing the way you last moved (`▶ ◀ ▲ ▼`, or `> < ^ v` in ascii) |
-| `t` / `Enter` | Type a label: keys overwrite the page from the pen. `Enter` goes to the next line under where you started, `Backspace` rubs out, `Esc` returns to drawing |
+| `t` / `Enter` | Type a label: keys overwrite the page from the pen. `Enter` goes to the next line under where you started, `Backspace` rubs out, arrows move, `Esc` returns to drawing |
 | `e` | Eraser on/off: the arrows rub out instead of drawing |
 | `x` / `Delete` | Erase the cell under the pen |
 | `u` / `Ctrl+Z` | Undo the last stroke (each stroke, box or label key is one undo step) |
-| `?` | Show the key help in the status bar |
+| `?` | Hide / show the key legend drawn under the page |
 | `q` / `Esc` | Put the pen down and go back to normal editing |
 
 Saving, the command palette, splits and everything else keep working while you
@@ -64,7 +69,10 @@ draw.
   redrawn with the glyph for the combined set in the current brush. ASCII `+`
   corners work out their connections from their neighbours.
 - Every stroke is a single `replaceRange` edit, so undo walks back one stroke at
-  a time and other plugins see an ordinary edit.
+  a time and other plugins see an ordinary edit. Keys are applied strictly in
+  order, so holding an arrow key down draws a clean line.
+- When you leave, any blank lines the pen added below the end of the file are
+  given back.
 
 ## Limits
 
