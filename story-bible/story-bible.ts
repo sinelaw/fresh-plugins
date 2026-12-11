@@ -63,7 +63,10 @@ function norm(s: string, caseSensitive: boolean): string {
 /** Look a matched span up, letting "The Widow" find the alias "the Widow". */
 function lookup(b: Bible, text: string): Entry | undefined {
   const k = norm(text, b.caseSensitive);
-  return b.byTerm.get(k) ?? (b.caseSensitive ? b.byTerm.get(k.charAt(0).toLowerCase() + k.slice(1)) : undefined);
+  if (!b.caseSensitive) return b.byTerm.get(k);
+  const c = k.charAt(0);
+  const flip = c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase();
+  return b.byTerm.get(k) ?? b.byTerm.get(flip + k.slice(1));
 }
 
 function stripMd(s: string): string {
@@ -171,8 +174,11 @@ function parseBible(path: string, text: string, caseSensitive: boolean): Bible {
     const alt = terms
       .map((t) => {
       let r = escapeRe(t).replace(/ /g, "\\s+").replace(/'/g, "['’]");
-      // an alias written "the Widow" still matches "The Widow" at a sentence start
-      if (caseSensitive && /^\p{Ll}/u.test(t)) r = `[${t[0]}${t[0].toUpperCase()}]` + r.slice(1);
+      // "the Widow" also matches "The Widow" at a sentence start, and
+      // "The Shoals" also matches "the Shoals" mid-sentence
+      if (caseSensitive && (/^\p{Ll}/u.test(t) || /^(The|A|An)\s/.test(t))) {
+        r = `[${t[0].toLowerCase()}${t[0].toUpperCase()}]` + r.slice(1);
+      }
       return r;
     })
       .join("|");
@@ -665,7 +671,7 @@ editor.on("buffer_closed", (d) => {
 
 // ─── Cast panel ─────────────────────────────────────────────────────────────
 
-const STRIP_W = 28;
+const STRIP_W = 26;
 const SPARK = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 
 function strip(positions: number[], length: number): string {
@@ -926,7 +932,8 @@ registerHandler("story_bible_next_drift", async () => {
     return;
   }
   const pos = editor.getCursorPosition();
-  const next = a.drifts.find((d) => d.start > pos) ?? a.drifts[0];
+  const here = driftAt(a, pos);
+  const next = a.drifts.find((d) => (here ? d.start > here.start : d.start >= pos)) ?? a.drifts[0];
   jump(bufferId, next.start);
 });
 
