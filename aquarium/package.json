@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "aquarium",
+  "version": "0.1.0",
+  "description": "An asciiquarium in the margins of your text: fish swim through the empty space beside your lines, slip behind your words, chase food when you save and blow bubbles as you type",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["fun", "animation", "aquarium", "asciiquarium", "fish", "screensaver", "delight"],
+  "fresh": {
+    "min_version": "0.5.10",
+    "entry": "aquarium.ts"
+  }
+}
