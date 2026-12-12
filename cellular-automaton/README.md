@@ -42,3 +42,8 @@ use the keybinding editor if you want an instant "I'm done for the day" key.
 - Make It Rain stops when everything has landed; Let It Snow stops when the
   pane is full of snow. Both leave the final picture on screen until you press
   a key.
+- Let It Snow uses Nerd Font snowflakes when **Nerd Font icons** is on in
+  Settings (`editor.nerd_font_icons`), and plain Unicode flakes otherwise.
+- The line numbers are drawn the way your theme draws them, including themes
+  such as "quiet" that hide the `│` separator, so the text doesn't move when
+  the animation starts.

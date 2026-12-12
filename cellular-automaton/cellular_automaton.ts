@@ -23,8 +23,7 @@ interface Cell {
   ch: string; // " " = empty
   fg: RGB | null;
   bold: boolean;
-  snow: number; // 0 = not snow, 1..5 = settled snow depth (thin layer → full block)
-  cap?: boolean; // snow resting directly on a line of text: stays a thin cap
+  snow: number; // 0 = not snow, 1..SNOW_LEVELS.length = settled depth (thin layer → full block)
 }
 
 interface Flake {
@@ -32,8 +31,17 @@ interface Flake {
   y: number; // float rows
   vy: number;
   ch: string;
+  fg: RGB;
   ledge: number; // last line of text this flake met, and whether it stuck there
   caught: boolean;
+}
+
+/** A kind of falling flake: its glyphs, speed range and colour. */
+interface FlakeKind {
+  chars: string[];
+  speed: [number, number];
+  fg: RGB;
+  weight: number; // share of flakes of this kind
 }
 
 type Kind = "rain" | "life" | "snow";
@@ -53,6 +61,7 @@ interface Run {
   still: number; // frames in a row with nothing changing
   timer: number | null;
   seen: Map<string, number>; // game of life: board hashes → frame seen
+  flakeKinds: FlakeKind[]; // let it snow: picked once, by the Nerd Font setting
   finished: boolean;
 }
 
@@ -61,15 +70,34 @@ let starting = false;
 
 const TAB_WIDTH = 4;
 const FRAME_MS: Record<Kind, number> = { rain: 45, life: 110, snow: 70 };
-const SNOW_LEVELS = ["▁", "▂", "▄", "▆", "█"]; // depth 1..5
-const SNOW_RGB: RGB = [235, 242, 255];
-const FLAKE_CHARS = ["*", "·", "•", "❄", "*", "·"];
+// Settled snow, one eighth of a cell at a time.
+const SNOW_LEVELS = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+const SNOW_RGB: RGB = [240, 246, 255]; // the surface of a drift
+const SNOW_SHADE: RGB = [196, 212, 236]; // snow buried under more snow
+// The two ends of a drift, rounded off instead of square.
+const DRIFT_RISE = "◢";
+const DRIFT_FALL = "◣";
 // Theme key for gutter numbers. Joined at runtime so `fresh --cmd script check`
 // doesn't mistake the string for an `editor.*` API call.
 const LINE_NUMBER_FG = ["editor", "line_number_fg"].join(".");
-const CAP_DEPTH = 2; // snow on a line of text stays a thin cap ("▂")
-const LEDGE_CATCH = 0.4; // share of flakes a line of text catches
-const FLAKE_RGB: RGB[] = [[255, 255, 255], [200, 225, 255], [170, 205, 255]];
+const LEDGE_CATCH = 0.6; // share of flakes a line of text catches
+const GUTTER_SEPARATOR = " │ "; // what Fresh draws after the line numbers…
+const GUTTER_PAD = " "; // …or, when the theme turns the separator off, this
+
+// Far flakes are small, dim and slow; near ones are big, bright and quick.
+const FLAKES_PLAIN: FlakeKind[] = [
+  { chars: ["·", "∙"], speed: [0.15, 0.3], fg: [150, 175, 215], weight: 4 },
+  { chars: ["•", "*", "+"], speed: [0.25, 0.45], fg: [200, 222, 255], weight: 3 },
+  { chars: ["❄", "❅", "❆", "✻", "✼"], speed: [0.4, 0.6], fg: [255, 255, 255], weight: 2 },
+];
+// With a Nerd Font, the big flakes are its snowflake glyphs: Font Awesome
+// (U+F2DC), Weather Icons (U+E36F, Nerd Fonts' home for wi-snowflake-cold)
+// and Material Design (U+F0717, U+F0F2A).
+const FLAKES_NERD: FlakeKind[] = [
+  { chars: ["·", "∙"], speed: [0.15, 0.3], fg: [150, 175, 215], weight: 4 },
+  { chars: ["•", "*"], speed: [0.25, 0.45], fg: [200, 222, 255], weight: 3 },
+  { chars: ["\u{f2dc}", "\u{e36f}", "\u{f0717}", "\u{f0f2a}"], speed: [0.4, 0.6], fg: [255, 255, 255], weight: 2 },
+];
 
 const t = (key: string, params?: Record<string, string>): string => editor.t(key, params);
 
@@ -141,18 +169,50 @@ async function snapshot(bufferId: number, vp: ViewportInfo, w: number, h: number
   return grid;
 }
 
-/** Rebuild the gutter text ("  12 │ ") the source pane shows for each row. */
+interface ConfigView {
+  theme?: string;
+  editor?: { line_numbers?: boolean; nerd_font_icons?: boolean };
+}
+
+function config(): ConfigView {
+  return (editor.getConfig() as ConfigView | null) ?? {};
+}
+
+/**
+ * Whether the active theme draws the `│` between the line numbers and the
+ * text. Themes such as "quiet" turn it off (`chrome.gutter_separator`), and a
+ * theme that `extends` another inherits the setting. Fresh's default is on.
+ */
+function gutterSeparatorDrawn(): boolean {
+  let name = config().theme;
+  for (let hops = 0; name && hops < 8; hops++) {
+    const data = editor.getThemeData(name) as {
+      extends?: string;
+      chrome?: { gutter_separator?: boolean };
+    } | null;
+    if (!data) break;
+    const drawn = data.chrome?.gutter_separator;
+    if (typeof drawn === "boolean") return drawn;
+    name = data.extends;
+  }
+  return true;
+}
+
+/**
+ * Rebuild the gutter text the source pane shows for each row: the indicator
+ * column, the line number right-aligned in max(digits + 1, 2) columns, then
+ * the theme's separator (" │ ", or a single space when it has none).
+ */
 async function gutterRows(vp: ViewportInfo): Promise<string[]> {
-  const cfg = editor.getConfig() as Record<string, { line_numbers?: boolean } | undefined> | null;
-  const editorCfg = cfg ? cfg["editor"] : undefined;
-  if (editorCfg && editorCfg.line_numbers === false) return [];
+  if (config().editor?.line_numbers === false) return [];
   const total = Math.max(1, (await editor.getBufferLineCount()) ?? 1);
-  const digits = String(total).length;
+  const width = Math.max(String(total).length + 1, 2);
+  const sep = gutterSeparatorDrawn() ? GUTTER_SEPARATOR : GUTTER_PAD;
   const rows: string[] = [];
   for (let row = 0; row < vp.height; row++) {
     const n = vp.topLine === null ? null : vp.topLine + row + 1;
     const label = n !== null && n <= total ? String(n) : "";
-    rows.push("  " + label.padStart(digits) + " │ ");
+    rows.push(" " + label.padStart(width) + sep);
   }
   return rows;
 }
@@ -162,11 +222,29 @@ async function gutterRows(vp: ViewportInfo): Promise<string[]> {
 // --------------------------------------------------------------------------
 
 function sameStyle(a: Cell, b: Cell): boolean {
-  if (a.snow || b.snow) return a.snow > 0 && b.snow > 0;
+  if (a.snow || b.snow) return a.snow > 0 && b.snow > 0 && a.fg === b.fg;
   if (a.bold !== b.bold) return false;
   if (a.fg === b.fg) return true;
   if (!a.fg || !b.fg) return false;
   return a.fg[0] === b.fg[0] && a.fg[1] === b.fg[1] && a.fg[2] === b.fg[2];
+}
+
+/**
+ * How a settled snow cell is drawn. Snow under more snow is shaded a little
+ * blue; the top of a drift is bright. A full cell at the end of a drift is
+ * drawn as a wedge, so drifts have sloped ends instead of square ones.
+ */
+function snowLook(r: Run, x: number, y: number): Cell {
+  const c = r.grid[y][x];
+  const buried = y > 0 && r.grid[y - 1][x].snow > 0;
+  let ch = c.ch;
+  if (!buried && c.snow >= SNOW_LEVELS.length) {
+    const left = x > 0 && r.grid[y][x - 1].snow > 0;
+    const right = x < r.w - 1 && r.grid[y][x + 1].snow > 0;
+    if (!left && right) ch = DRIFT_RISE;
+    else if (left && !right) ch = DRIFT_FALL;
+  }
+  return { ch, fg: buried ? SNOW_SHADE : SNOW_RGB, bold: false, snow: c.snow };
 }
 
 function render(r: Run): TextPropertyEntry[] {
@@ -183,7 +261,9 @@ function render(r: Run): TextPropertyEntry[] {
     for (let x = 0; x < r.w; x++) {
       const f = flakeAt.get(y * r.w + x);
       if (f && row[x].ch === " ") {
-        cells.push({ ch: f.ch, fg: FLAKE_RGB[(f.x + y) % FLAKE_RGB.length], bold: false, snow: 0 });
+        cells.push({ ch: f.ch, fg: f.fg, bold: false, snow: 0 });
+      } else if (row[x].snow) {
+        cells.push(snowLook(r, x, y));
       } else {
         cells.push(row[x]);
       }
@@ -201,7 +281,7 @@ function render(r: Run): TextPropertyEntry[] {
       if (x === last - 1 || !sameStyle(cells[x], cells[x + 1])) {
         const c = cells[x];
         if (c.snow) {
-          overlays.push({ start: off + runStart, end: off + x + 1, unit: "char", style: { fg: SNOW_RGB } });
+          overlays.push({ start: off + runStart, end: off + x + 1, unit: "char", style: { fg: c.fg ?? SNOW_RGB } });
         } else if (c.fg) {
           overlays.push({ start: off + runStart, end: off + x + 1, unit: "char", style: { fg: c.fg, bold: c.bold } });
         }
@@ -299,15 +379,79 @@ function stepLife(r: Run): boolean {
   return changed;
 }
 
-/** A blank between two letters on the same row: snow caps words, it doesn't fill them. */
 function newSnow(): Cell {
   return { ch: SNOW_LEVELS[0], fg: SNOW_RGB, bold: false, snow: 1 };
 }
 
-function maxDepth(c: Cell): number {
-  return c.cap ? CAP_DEPTH : SNOW_LEVELS.length;
+/** Add one layer to settled snow; false when it is already a full block. */
+function deepen(c: Cell): boolean {
+  if (c.snow >= SNOW_LEVELS.length) return false;
+  c.snow++;
+  c.ch = SNOW_LEVELS[c.snow - 1];
+  return true;
 }
 
+/**
+ * Where snow arriving in column `x` at row `y` would come to rest: the cell
+ * that gets the snow, and its surface height in eighths of a cell from the
+ * top of the pane (bigger is lower). "edge" when there is nothing under the
+ * cell to hold it; null when the column is blocked there.
+ */
+type Spot = { y: number; p: number } | "edge" | null;
+
+function spot(r: Run, x: number, y: number): Spot {
+  if (x < 0 || x >= r.w || y < 0 || y >= r.h) return null;
+  const full = SNOW_LEVELS.length;
+  const c = r.grid[y][x];
+  if (c.snow) return c.snow < full ? { y, p: y * 8 + 8 - c.snow } : null;
+  if (!isOpen(r, x, y)) return null;
+  if (y + 1 >= r.h) return { y, p: y * 8 + 8 };
+  const b = r.grid[y + 1][x];
+  if (b.snow) return b.snow < full ? { y: y + 1, p: y * 8 + 16 - b.snow } : { y, p: y * 8 + 8 };
+  if (b.ch !== " " || isWordGap(r, x, y + 1)) return { y, p: y * 8 + 8 }; // resting on text
+  return "edge";
+}
+
+/**
+ * Settle a flake that reached snow or a surface at (`x`, `y`). Snow slides
+ * down to a neighbour more than a third of a cell lower, a few times, so it
+ * builds smooth drifts instead of single-column towers; at the end of a
+ * ledge it sometimes tumbles off and keeps falling. True when it settled
+ * (or melted on a full, enclosed spot), false when it fell on.
+ */
+function settle(r: Run, f: Flake, x: number, y: number): boolean {
+  let here = spot(r, x, y);
+  if (!here || here === "edge") return true; // nowhere to rest: it melts
+  for (let step = 0; step < 4; step++) {
+    const d = Math.random() < 0.5 ? -1 : 1;
+    let moved = false;
+    for (const nx of [x + d, x - d]) {
+      const next = spot(r, nx, here.y);
+      if (next === "edge") {
+        if (Math.random() < 0.5) {
+          f.x = nx;
+          f.y = here.y + 0.5;
+          f.ledge = -1;
+          return false;
+        }
+        continue;
+      }
+      if (next && next.p > here.p + 2) {
+        x = nx;
+        here = next;
+        moved = true;
+        break;
+      }
+    }
+    if (!moved) break;
+  }
+  const c = r.grid[here.y][x];
+  if (!c.snow) r.grid[here.y][x] = newSnow();
+  else deepen(c);
+  return true;
+}
+
+/** A blank between two letters on the same row: snow caps words, it doesn't fill them. */
 function isWordGap(r: Run, x: number, y: number): boolean {
   if (y < 0 || y >= r.h || x <= 0 || x >= r.w - 1) return false;
   const row = r.grid[y];
@@ -316,25 +460,62 @@ function isWordGap(r: Run, x: number, y: number): boolean {
   return l.ch !== " " && !l.snow && rr.ch !== " " && !rr.snow;
 }
 
-/** Let It Snow: flakes drift down and settle on top of whatever is below. */
+/** A free cell snow can settle in. */
+function isOpen(r: Run, x: number, y: number): boolean {
+  return isEmpty(r, x, y) && !isWordGap(r, x, y);
+}
+
+/**
+ * The flake kinds this terminal can show: Nerd Font snowflakes when
+ * `editor.nerd_font_icons` is on, plain Unicode otherwise. Any glyph that
+ * isn't one column wide is dropped, so a flake never pushes text sideways.
+ */
+function flakeKinds(): FlakeKind[] {
+  const kinds = config().editor?.nerd_font_icons ? FLAKES_NERD : FLAKES_PLAIN;
+  const usable: FlakeKind[] = [];
+  for (const k of kinds) {
+    const chars = k.chars.filter((ch) => editor.charWidth(ch.codePointAt(0) ?? 32) === 1);
+    if (chars.length > 0) usable.push({ ...k, chars });
+  }
+  return usable.length > 0 ? usable : [{ chars: ["*"], speed: [0.25, 0.5], fg: [255, 255, 255], weight: 1 }];
+}
+
+function newFlake(r: Run): Flake {
+  const total = r.flakeKinds.reduce((sum, k) => sum + k.weight, 0);
+  let pick = Math.random() * total;
+  let kind = r.flakeKinds[0];
+  for (const k of r.flakeKinds) {
+    pick -= k.weight;
+    if (pick < 0) {
+      kind = k;
+      break;
+    }
+  }
+  const [lo, hi] = kind.speed;
+  return {
+    x: Math.floor(Math.random() * r.w),
+    y: -Math.random(),
+    vy: lo + Math.random() * (hi - lo),
+    ch: kind.chars[Math.floor(Math.random() * kind.chars.length)],
+    fg: kind.fg,
+    ledge: -1,
+    caught: false,
+  };
+}
+
+/**
+ * Let It Snow: flakes drift down and settle on whatever is below — the
+ * bottom of the screen, a line of text, or snow that is already there — and
+ * the drifts keep growing upwards.
+ */
 function stepSnow(r: Run): boolean {
   const g = r.grid;
   // Spawn — gentle at first, then a proper snowfall.
   const rate = Math.min(0.09, 0.02 + r.frame * 0.0008) * r.w;
   let spawn = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
-  while (spawn-- > 0) {
-    r.flakes.push({
-      x: Math.floor(Math.random() * r.w),
-      y: -Math.random(),
-      vy: 0.25 + Math.random() * 0.35,
-      ch: FLAKE_CHARS[Math.floor(Math.random() * FLAKE_CHARS.length)],
-      ledge: -1,
-      caught: false,
-    });
-  }
+  while (spawn-- > 0) r.flakes.push(newFlake(r));
   const wind = Math.sin(r.frame / 40) * 0.35;
   const alive: Flake[] = [];
-  let full = true;
   for (const f of r.flakes) {
     const oldY = Math.floor(f.y);
     f.y += f.vy;
@@ -344,55 +525,20 @@ function stepSnow(r: Run): boolean {
     }
     const y = Math.floor(f.y);
     // Walk down cell by cell so a fast flake can't skip over a ledge.
-    // Lines of text are ledges: each catches some flakes (a snow cap on the
-    // line), and the rest drift on behind the letters to the lines below.
+    // Lines of text are ledges: each catches some flakes, and the rest drift
+    // on behind the letters to the lines below.
     let landed = false;
     for (let yy = Math.max(0, oldY); yy <= Math.min(y, r.h - 1); yy++) {
       const here = g[yy][f.x];
       if (here.snow) {
-        if (here.snow < maxDepth(here)) {
-          here.snow++;
-          here.ch = SNOW_LEVELS[here.snow - 1];
-        } else if (!here.cap && yy > 0 && g[yy - 1][f.x].ch === " " && !isWordGap(r, f.x, yy - 1)) {
-          g[yy - 1][f.x] = newSnow();
-        }
-        landed = true;
+        // Fell into a drift: settle on its surface (or above it, if full).
+        landed = settle(r, f, f.x, here.snow < SNOW_LEVELS.length ? yy : yy - 1);
         break;
       }
       if (here.ch !== " " || isWordGap(r, f.x, yy)) continue; // behind a letter
-      if (yy + 1 >= r.h) {
-        g[yy][f.x] = newSnow();
-        landed = true;
-        break;
-      }
-      const below = g[yy + 1][f.x];
-      if (below.snow && below.snow < maxDepth(below)) {
-        below.snow++;
-        below.ch = SNOW_LEVELS[below.snow - 1];
-        landed = true;
-        break;
-      }
-      if (below.cap) {
-        // A cap on a line of text is full: the flake melts.
-        landed = true;
-        break;
-      }
-      if (below.snow) {
-        // Landing on a full drift: slide off sideways if there is a lower
-        // spot next to it, so snow spreads into drifts instead of towers.
-        const d = Math.random() < 0.5 ? -1 : 1;
-        let slid = false;
-        for (const nx of [f.x + d, f.x - d]) {
-          if (nx >= 0 && nx < r.w && g[yy][nx].ch === " " && g[yy + 1][nx].ch === " ") {
-            f.x = nx;
-            f.y = yy + 0.5;
-            slid = true;
-            break;
-          }
-        }
-        if (slid) break;
-        g[yy][f.x] = newSnow();
-        landed = true;
+      const below = yy + 1 < r.h ? g[yy + 1][f.x] : null;
+      if (!below || below.snow) {
+        landed = settle(r, f, f.x, yy);
         break;
       }
       if (below.ch !== " " || isWordGap(r, f.x, yy + 1)) {
@@ -401,8 +547,7 @@ function stepSnow(r: Run): boolean {
           f.caught = Math.random() < LEDGE_CATCH;
         }
         if (f.caught) {
-          g[yy][f.x] = { ...newSnow(), cap: !below.snow };
-          landed = true;
+          landed = settle(r, f, f.x, yy);
           break;
         }
       }
@@ -410,8 +555,10 @@ function stepSnow(r: Run): boolean {
     if (!landed && Math.floor(f.y) < r.h) alive.push(f);
   }
   r.flakes = alive;
-  for (let x = 0; x < r.w && full; x++) if (g[0][x].ch === " ") full = false;
-  return !full;
+  // Done once the top row has nowhere left for snow to settle. Gaps between
+  // the letters of a word never fill, so they don't count.
+  for (let x = 0; x < r.w; x++) if (isOpen(r, x, 0)) return true;
+  return false;
 }
 
 // --------------------------------------------------------------------------
@@ -471,6 +618,7 @@ async function start(kind: Kind): Promise<void> {
       still: 0,
       timer: null,
       seen: new Map(),
+      flakeKinds: kind === "snow" ? flakeKinds() : [],
       finished: false,
     };
     editor.setVirtualBufferContent(run.viewBuffer, render(run) as unknown as Record<string, unknown>[]);

@@ -1,7 +1,7 @@
 {
   "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
   "name": "cellular-automaton",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Make your code come alive: letters fall like sand, play Conway's Game of Life, or get buried in snow (a port of cellular-automaton.nvim)",
   "type": "plugin",
   "author": "Fresh Editor Team",
