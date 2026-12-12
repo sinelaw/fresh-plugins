@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "code-break",
+  "version": "0.1.0",
+  "description": "Play Breakout with your own code: every visible character is a brick, keeping its syntax colour (a port of vim-game-code-break)",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["fun", "game", "breakout", "arkanoid", "delight", "code-break"],
+  "fresh": {
+    "min_version": "0.5.0",
+    "entry": "code_break.ts"
+  }
+}
