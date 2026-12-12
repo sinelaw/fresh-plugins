@@ -1,15 +1,15 @@
 {
   "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
   "name": "bonsai",
-  "version": "0.1.0",
-  "description": "A little bonsai that grows as you write: every word you type by hand grows today's tree, and it blooms when you reach your daily goal",
+  "version": "0.2.0",
+  "description": "A little bonsai that grows as you write: choose which files count, and every word you type by hand grows today's tree (or the file's own), which blooms when you reach the goal",
   "type": "plugin",
   "author": "Fresh Editor Team",
   "license": "MIT",
   "repository": "https://github.com/sinelaw/fresh-plugins",
   "keywords": ["fun", "writing", "bonsai", "motivation", "daily-goal", "word-count", "delight", "cbonsai"],
   "fresh": {
-    "min_version": "0.5.0",
+    "min_version": "0.5.11",
     "entry": "bonsai.ts"
   }
 }
