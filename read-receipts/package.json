@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "read-receipts",
+  "version": "0.1.0",
+  "description": "Eyes-on coverage for code you didn't write: see which lines have actually been on your screen long enough to read, and which an agent changed since",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["review", "agents", "ai", "reading", "coverage", "comprehension", "attention", "gutter"],
+  "fresh": {
+    "min_version": "0.5.11",
+    "entry": "read_receipts.ts"
+  }
+}
