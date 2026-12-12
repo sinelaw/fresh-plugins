@@ -1,0 +1,26 @@
+{
+  "en": {
+    "cmd.toggle": "Sketchpad: Toggle Drawing",
+    "cmd.toggle_desc": "Turn the cursor into a pen: draw boxes, lines and arrows in plain text with the arrow keys",
+    "tool.pen_down": "pen down",
+    "tool.pen_up": "pen up",
+    "tool.eraser": "eraser",
+    "brush.light": "light",
+    "brush.rounded": "rounded",
+    "brush.heavy": "heavy",
+    "brush.double": "double",
+    "brush.ascii": "ascii",
+    "status.draw": "✎ %{swatch} %{brush} · %{tool} · %{pos}",
+    "status.box": "✎ ▭ box %{from} → %{pos} · r draws it",
+    "status.text": "✎ text at %{pos} · Esc to draw",
+    "status.left": "Sketchpad off · %{n} strokes",
+    "note.edge": "edge of the page",
+    "note.box_tiny": "box needs two different corners",
+    "note.box_done": "drew a %{w}×%{h} box",
+    "note.box_cancel": "box cancelled",
+    "note.unbound": "? shows the keys",
+    "legend.draw1": "✎ sketchpad  ←↑↓→ draw · shift+←↑↓→ move · space lift pen · b brush · r…r box · a arrowhead",
+    "legend.draw2": "             t label · e eraser · x erase cell · u undo · ? hide keys · q done",
+    "legend.text": "✎ label      type over the page · enter next line · backspace rub out · esc back to drawing"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://fresh-editor.dev/schemas/package.schema.json",
+  "name": "sketchpad",
+  "version": "0.1.0",
+  "description": "Draw boxes, lines and arrows in plain text with the arrow keys: corners and crossings join up on their own, five brushes, rectangles, arrowheads and labels. Monodraw / asciiflow for your terminal",
+  "type": "plugin",
+  "author": "Fresh Editor Team",
+  "license": "MIT",
+  "repository": "https://github.com/sinelaw/fresh-plugins",
+  "keywords": ["ascii", "ascii-art", "diagram", "drawing", "box-drawing", "sketch", "monodraw", "asciiflow", "notes", "art"],
+  "fresh": {
+    "min_version": "0.5.11",
+    "entry": "sketchpad.ts"
+  }
+}
