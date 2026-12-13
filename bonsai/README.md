@@ -37,14 +37,16 @@ section shows the file you're editing and how it counts.
 | **Don't count** | Never counted, and Bonsai stops asking |
 
 A file you haven't chosen for shows **Not counted**. Words you type there are
-kept aside for the day and added the moment you pick Daily goal or File goal,
-so you can start writing first and decide later. Bonsai reminds you once, in
-the status line, the first time you finish a word in such a file.
+kept aside (until you close Fresh) and added the moment you pick Daily goal or
+File goal, so you can start writing first and decide later. Nothing is written
+to disk for a file you haven't chosen to count. Once you've typed 20 words in
+such a file, Bonsai reminds you, once, in the status line.
 
 ![A file that isn't counted yet](screenshots/unset.png)
 
 The choice is remembered per file (by path). An unsaved buffer can be counted
-too; its choice moves to the file when you save it.
+too; its choice and today's words move to the file when you save it. **Save
+As** takes the choice along to the new name.
 
 ## The panel
 
@@ -56,8 +58,8 @@ the file you're editing:
 - The three options. Click one, or focus the panel and use `Tab` and `Space`.
 - **Daily goal** / **File goal** field: change the goal in place
   (`←`/`→` in steps of 50, or type a number).
-- **History**: words typed by hand per day over the last two weeks, and the
-  days you reached your goal.
+- **History**: words typed by hand per day over the last 14 days you wrote,
+  and the days you reached your goal.
 
 ![History](screenshots/history.png)
 
@@ -83,7 +85,7 @@ The status bar shows how the current file counts: `Daily 42%`, `File 39%`, or
 
 | Setting | Default | |
 |---|---|---|
-| `daily_goal` | `500` | Words for a full daily tree (overridden by `Bonsai: Set Daily Goal` or the panel's field) |
+| `daily_goal` | `500` | Words for a full daily tree, 10–100000. A goal set with `Bonsai: Set Daily Goal` or the panel's field takes over until you change this setting |
 | `status_bar_badge` | `true` | Show the current file's progress in the status bar |
 | `panel_rows` | `0` | Height of the Bonsai section in rows (`0` fits it to the screen) |
 
@@ -99,11 +101,19 @@ The status bar shows how the current file counts: `Daily 42%`, `File 39%`, or
   finish it (space, punctuation, Enter). Each letter of a word in progress
   already nudges the tree.
 - Progress is stored per day in Fresh's plugin state, not in your project.
+  Per-file records older than a month are cleaned up.
 
 ## Limitations
 
 - With several cursors, each cursor's keystroke counts.
+- Text that arrives several characters at a time (an input method committing
+  a phrase) isn't counted, and words are found by spaces and punctuation, so
+  scripts written without spaces between words (Chinese, Japanese, Thai)
+  don't count yet.
 - The tree is sized from the sidebar's configured width; if you drag the
-  sidebar narrower, the right edge of the tree is cut until you restart.
+  sidebar narrower, the right edge of the tree is cut.
 - Changing a file's choice to **Don't count** keeps the words it already
   added today.
+- Progress is saved about a second after each word, so the last word or two
+  before quitting may be lost. Two Fresh instances open at once each keep
+  their own count, and the last one to save wins.

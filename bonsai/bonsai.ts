@@ -46,7 +46,6 @@ interface Stroke {
 interface FileSetting {
   mode: Mode;
   goal: number; // the file goal (only read in "file" mode)
-  name: string; // file name, for History
 }
 
 /** Today's shared tree. */
@@ -54,7 +53,7 @@ interface Day {
   words: number; // counted words typed by hand today, all files
   seed: number; // "New Shape" bumps this
   bloomed: boolean;
-  goal: number; // the daily goal in force (for History)
+  goal?: number; // the daily goal in force (for History; absent in 0.1's records)
 }
 
 /** Today, in one file. */
@@ -98,10 +97,13 @@ const t = (key: string, params?: Record<string, string>): string => editor.t(key
 // Settings
 // --------------------------------------------------------------------------
 
+const GOAL_MIN = 10;
+const GOAL_MAX = 100000;
+
 editor.defineConfigInteger("daily_goal", {
   default: 500,
-  minimum: 10,
-  maximum: 20000,
+  minimum: GOAL_MIN,
+  maximum: GOAL_MAX,
   description: "Words typed by hand (in files you count toward the daily goal) that grow today's tree to full size.",
 });
 editor.defineConfigBoolean("status_bar_badge", {
@@ -124,28 +126,73 @@ function cfg(): Cfg {
   return (editor.getPluginConfig() ?? {}) as Cfg;
 }
 
+function validGoal(n: number): boolean {
+  return Number.isFinite(n) && n >= GOAL_MIN && n <= GOAL_MAX;
+}
+
+// The daily goal is read on every keystroke, and `stateGet` reads a file, so
+// it is cached. A goal set from the panel or a command overrides the setting
+// until the setting itself is changed.
+let goalCache: number | null = null;
+let lastCfgGoal = cfg().daily_goal;
+
+interface GoalOverride {
+  n: number; // the goal set from the panel or a command
+  cfg?: number; // the `daily_goal` setting at that moment
+}
+
 function dailyGoal(): number {
-  const override = editor.stateGet(NS, "goal");
-  const n = override ? parseInt(override, 10) : (cfg().daily_goal ?? 500);
-  return Number.isFinite(n) && n > 0 ? n : 500;
+  if (goalCache === null) {
+    const setting = cfg().daily_goal ?? 500;
+    const o = readGoalOverride();
+    // The override stands until the setting itself changes (even while
+    // Fresh was closed).
+    const n = o && o.cfg === cfg().daily_goal ? o.n : setting;
+    goalCache = validGoal(n) ? n : 500;
+  }
+  return goalCache;
+}
+
+function readGoalOverride(): GoalOverride | null {
+  const raw = editor.stateGet(NS, "goal");
+  if (!raw) return null;
+  try {
+    const o = JSON.parse(raw) as GoalOverride | number;
+    if (typeof o !== "number") return o;
+    // 0.1 stored a bare number: keep it, and record the setting it goes with.
+    const upgraded: GoalOverride = { n: o, cfg: cfg().daily_goal };
+    editor.stateSet(NS, "goal", JSON.stringify(upgraded));
+    return upgraded;
+  } catch {
+    return null;
+  }
+}
+
+function storeDailyGoal(n: number): void {
+  const o: GoalOverride = { n, cfg: cfg().daily_goal };
+  editor.stateSet(NS, "goal", JSON.stringify(o));
+  goalCache = n;
 }
 
 // --------------------------------------------------------------------------
 // State: today, and each file
 // --------------------------------------------------------------------------
+//
+// Plugin-state keys become file names on disk (`<key>.json`), so they use
+// only letters, digits and "-": no ":" (not allowed in Windows file names)
+// and no paths (file keys are hashed).
+
+const K = {
+  day: (date: string) => `day-${date}`,
+  file: (slot: string) => `file-${slot}`,
+  fday: (date: string, slot: string) => `fday-${date}-${slot}`,
+};
 
 function todayKey(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
-
-let dayKey = todayKey();
-let day: Day = loadDay(dayKey);
-const fileDays = new Map<string, FileDay>(); // today's, by file key
-const settings = new Map<string, FileSetting | null>(); // by file key
-const dirtyFiles = new Set<string>();
-let dayDirty = false;
 
 function readJson<T>(key: string): Partial<T> | null {
   const raw = editor.stateGet(NS, key);
@@ -157,34 +204,88 @@ function readJson<T>(key: string): Partial<T> | null {
   }
 }
 
-function loadDay(key: string): Day {
-  const d = readJson<Day>("day:" + key);
-  return { words: d?.words ?? 0, seed: d?.seed ?? 0, bloomed: !!d?.bloomed, goal: d?.goal ?? dailyGoal() };
-}
-
-/** A file's identity: its path, or the buffer for an unsaved one. */
-function fileKey(bufferId: number): string {
-  const path = editor.getBufferPath(bufferId);
-  if (!path) return "b:" + bufferId;
-  const key = "p:" + path;
-  // An unsaved buffer that was just saved: carry its choice over.
-  const was = "b:" + bufferId;
-  if (settings.has(was) && !settings.get(key)) {
-    const s = settings.get(was);
-    settings.delete(was);
-    if (s) {
-      s.name = editor.pathBasename(path);
-      settings.set(key, s);
-      saveSetting(key);
-    }
-    const fd = fileDays.get(was);
-    if (fd) {
-      fileDays.delete(was);
-      fileDays.set(key, fd);
-      dirtyFiles.add(key);
+/** One-time housekeeping at load: rename 0.1's `day:<date>` keys, and drop
+ *  per-file records older than a month (History only reads `day-*`). */
+function migrateAndPrune(): void {
+  const keys = editor.stateKeys(NS);
+  const have = new Set(keys);
+  const cutoff = new Date(Date.now() - 31 * 86400000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  const old = `${cutoff.getFullYear()}-${p(cutoff.getMonth() + 1)}-${p(cutoff.getDate())}`;
+  for (const k of keys) {
+    if (k.startsWith("day:")) {
+      const date = k.slice(4);
+      const raw = editor.stateGet(NS, k);
+      if (raw && !have.has(K.day(date))) editor.stateSet(NS, K.day(date), raw);
+      editor.stateDelete(NS, k);
+    } else if (k.startsWith("fday-") && k.slice(5, 15) < old) {
+      editor.stateDelete(NS, k);
     }
   }
-  return key;
+}
+migrateAndPrune();
+
+function loadDay(key: string): Day {
+  const d = readJson<Day>(K.day(key));
+  return { words: d?.words ?? 0, seed: d?.seed ?? 0, bloomed: !!d?.bloomed, goal: d?.goal };
+}
+
+let dayKey = todayKey();
+let day: Day = loadDay(dayKey);
+const fileDays = new Map<string, FileDay>(); // today's, by file key
+const settings = new Map<string, FileSetting | null>(); // by file key
+const dirtyFiles = new Set<string>();
+let dayDirty = false;
+
+/**
+ * Last known path of each buffer ("" = unsaved). `getBufferInfo` only sees
+ * the active window's buffers, so a buffer in another window is answered
+ * from here instead of being mistaken for a new, unsaved one.
+ */
+const pathCache = new Map<number, string>();
+
+function bufferPath(bufferId: number): string | null {
+  const info = editor.getBufferInfo(bufferId);
+  if (!info) return pathCache.get(bufferId) ?? null;
+  const path = info.path ?? "";
+  const was = pathCache.get(bufferId);
+  pathCache.set(bufferId, path);
+  if (was !== undefined && was !== path && path) moved(bufferId, was, path);
+  return path;
+}
+
+/** A file's identity: its path, or the buffer for an unsaved one. Null when
+ *  the buffer is unknown (not in this window, never seen). */
+function fileKey(bufferId: number): string | null {
+  const path = bufferPath(bufferId);
+  if (path === null) return null;
+  return path ? "p:" + path : "b:" + bufferId;
+}
+
+/** A buffer was saved under a new path (first save, or Save As). Its choice
+ *  goes with it; an unsaved buffer's progress today goes with it too. */
+function moved(bufferId: number, from: string, to: string): void {
+  const oldKey = from ? "p:" + from : "b:" + bufferId;
+  const newKey = "p:" + to;
+  const s = setting(oldKey);
+  if (s && !setting(newKey)) {
+    settings.set(newKey, { ...s });
+    saveSetting(newKey);
+  }
+  if (!from) {
+    // Unsaved → saved: the words typed in it belong to the file now.
+    const fd = fileDays.get(oldKey);
+    if (fd) {
+      const into = fileDay(newKey);
+      into.words += fd.words;
+      into.pending += fd.pending;
+      into.bloomed = into.bloomed || fd.bloomed;
+      fileDays.delete(oldKey);
+      dirtyFiles.add(newKey);
+    }
+    settings.delete(oldKey);
+  }
+  saveSoon();
 }
 
 /** Plugin-state keys are file names on disk, so paths are hashed. */
@@ -196,9 +297,9 @@ function setting(key: string): FileSetting | null {
   if (settings.has(key)) return settings.get(key) ?? null;
   let s: FileSetting | null = null;
   if (key.startsWith("p:")) {
-    const d = readJson<FileSetting>("file:" + slot(key));
+    const d = readJson<FileSetting>(K.file(slot(key)));
     if (d && (d.mode === "daily" || d.mode === "file" || d.mode === "off")) {
-      s = { mode: d.mode, goal: d.goal ?? dailyGoal(), name: d.name ?? "" };
+      s = { mode: d.mode, goal: d.goal && validGoal(d.goal) ? d.goal : dailyGoal() };
     }
   }
   settings.set(key, s);
@@ -208,14 +309,14 @@ function setting(key: string): FileSetting | null {
 function saveSetting(key: string): void {
   if (!key.startsWith("p:")) return; // unsaved buffers: this session only
   const s = settings.get(key);
-  if (s) editor.stateSet(NS, "file:" + slot(key), JSON.stringify(s));
-  else editor.stateDelete(NS, "file:" + slot(key));
+  if (s) editor.stateSet(NS, K.file(slot(key)), JSON.stringify(s));
+  else editor.stateDelete(NS, K.file(slot(key)));
 }
 
 function fileDay(key: string): FileDay {
   let fd = fileDays.get(key);
   if (!fd) {
-    const d = key.startsWith("p:") ? readJson<FileDay>(`fday:${dayKey}:${slot(key)}`) : null;
+    const d = key.startsWith("p:") ? readJson<FileDay>(K.fday(dayKey, slot(key))) : null;
     fd = { words: d?.words ?? 0, pending: d?.pending ?? 0, seed: d?.seed ?? 0, bloomed: !!d?.bloomed };
     fileDays.set(key, fd);
   }
@@ -225,12 +326,17 @@ function fileDay(key: string): FileDay {
 function flush(): void {
   if (dayDirty) {
     day.goal = dailyGoal();
-    editor.stateSet(NS, "day:" + dayKey, JSON.stringify(day));
+    editor.stateSet(NS, K.day(dayKey), JSON.stringify(day));
     dayDirty = false;
   }
   for (const key of dirtyFiles) {
     const fd = fileDays.get(key);
-    if (fd && key.startsWith("p:")) editor.stateSet(NS, `fday:${dayKey}:${slot(key)}`, JSON.stringify(fd));
+    // Only counted files are written: a file you never chose for (say, code
+    // you edit every day) leaves nothing on disk. Its held-back words live
+    // until Fresh closes.
+    if (fd && key.startsWith("p:") && counted(setting(key))) {
+      editor.stateSet(NS, K.fday(dayKey, slot(key)), JSON.stringify(fd));
+    }
   }
   dirtyFiles.clear();
 }
@@ -238,7 +344,7 @@ function flush(): void {
 let saveTimer: number | null = null;
 function saveSoon(): void {
   if (saveTimer !== null) return;
-  saveTimer = editor.setTimeout(2000, "bonsai_save");
+  saveTimer = editor.setTimeout(1000, "bonsai_save");
 }
 
 /** Roll over at midnight: yesterday stays in History. */
@@ -250,6 +356,7 @@ function checkDay(): void {
   day = loadDay(k);
   fileDays.clear();
   plans.clear();
+  historyCache = null;
 }
 
 function counted(s: FileSetting | null): boolean {
@@ -544,9 +651,10 @@ interface View {
   fd: FileDay;
 }
 
-function viewOf(bufferId: number): View {
+function viewOf(bufferId: number): View | null {
   const key = fileKey(bufferId);
-  const path = editor.getBufferPath(bufferId);
+  if (key === null) return null;
+  const path = pathCache.get(bufferId) ?? "";
   const name = path ? editor.pathBasename(path) : (editor.getBufferInfo(bufferId)?.name ?? t("panel.untitled"));
   return { bufferId, key, name, s: setting(key), fd: fileDay(key) };
 }
@@ -584,7 +692,16 @@ let petals: Petal[] = [];
 let petalFrames = 0;
 let timer: number | null = null;
 
+// Sidebar width, from the configured explorer width (the plugin cannot read
+// the section's real size). Recomputed on open, resize and config change,
+// not per keystroke: `getConfig` converts the whole config.
+let colsCache: number | null = null;
 function sidebarCols(): number {
+  if (colsCache === null) colsCache = measureCols();
+  return colsCache;
+}
+
+function measureCols(): number {
   const screen = editor.getScreenSize();
   const c = editor.getConfig() as unknown as { file_explorer?: { width?: string | number } };
   const raw = String(c.file_explorer?.width ?? "30%").trim();
@@ -603,8 +720,10 @@ function panelRows(): number {
   return Math.max(14, Math.min(26, h - 16));
 }
 
+/** Rows left for the tree: the section's rows minus the header (up to 3
+ *  lines), the choices (2, wrapped), the goal row, the pot and the hints. */
 function treeHeight(): number {
-  return Math.max(5, panelRows() - POT_ROWS - 8);
+  return Math.max(3, panelRows() - POT_ROWS - 7);
 }
 
 type Spec = WidgetSpec;
@@ -654,8 +773,8 @@ function goalField(v: View): Spec {
     key: isFile ? `goal-file-${slot(v.key)}-${rev}` : `goal-daily-${rev}`,
     label: isFile ? t("opt.file") : t("opt.daily"),
     value: isFile ? (v.s?.goal ?? dailyGoal()) : dailyGoal(),
-    min: 10,
-    max: 100000,
+    min: GOAL_MIN,
+    max: GOAL_MAX,
     step: 50,
     integer: true,
     percent: false,
@@ -701,7 +820,11 @@ function buildSpec(v: View): Spec {
     put(seedRow, Math.floor(w / 2) - 1, 0, ".", LEAF[0]);
     const pot = [...seedRow, ...potRows(w, 0)];
     const msg =
-      v.fd.pending > 0 ? t("panel.pending", { n: String(v.fd.pending) }) : t("panel.unset_msg");
+      v.fd.pending === 1
+        ? t("panel.pending_one")
+        : v.fd.pending > 1
+          ? t("panel.pending", { n: String(v.fd.pending) })
+          : t("panel.unset_msg");
     return col([
       raw("head", [line(t("state.unset"), AMBER, true), line(msg, DIM), line(""), line(t("panel.choose"))]),
       modeChoices(v),
@@ -732,8 +855,9 @@ function buildSpec(v: View): Spec {
       : progressLine(day.words, dailyGoal(), frac, w, bloom),
   ];
   if (isFile) head.push(dailyLine());
-  // Controls first: if the sidebar gives the section fewer rows than it
-  // asked for, the top of the tree's sky is what gets cut, not the choices.
+  // Controls first: if the sidebar gives the section fewer rows than its
+  // content needs (a short screen, a narrow sidebar wrapping the choices),
+  // the bottom of the tree and pot are cut, never the controls.
   return col([
     raw("head", head),
     modeChoices(v),
@@ -743,35 +867,39 @@ function buildSpec(v: View): Spec {
   ]);
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function dayLabel(k: string): string {
   const [y, m, d] = k.split("-").map((x) => parseInt(x, 10));
   const date = new Date(y, m - 1, d, 12);
-  return `${WEEKDAYS[date.getDay()]} ${MONTHS[m - 1]} ${String(d).padStart(2, " ")}`;
+  const weekdays = t("date.weekdays").split(",");
+  const months = t("date.months").split(",");
+  return `${weekdays[date.getDay()] ?? ""} ${months[m - 1] ?? m} ${String(d).padStart(2, " ")}`;
 }
 
-function historySpec(w: number): Spec {
-  checkDay();
+// History reads the namespace listing and up to 14 day records: built when
+// opened, not on every keystroke.
+let historyCache: TextPropertyEntry[] | null = null;
+
+function historyRows(w: number): TextPropertyEntry[] {
   const keys = editor
     .stateKeys(NS)
-    .filter((k) => k.startsWith("day:"))
+    .filter((k) => k.startsWith("day-"))
     .map((k) => k.slice(4))
     .filter((k) => k !== dayKey);
   keys.push(dayKey);
   const days = [...new Set(keys)].sort().slice(-14).reverse();
   let total = 0;
   let reached = 0;
-  const rows: TextPropertyEntry[] = [line(t("history.title"), LEAF[2], true), line("")];
+  const rows: TextPropertyEntry[] = [line(t("history.title"), LEAF[2], true), line(t("history.subtitle"), DIM), line("")];
   for (const k of days) {
     const d = k === dayKey ? day : loadDay(k);
+    // Days saved by 0.1 have no goal on record: show the words alone.
     const g = k === dayKey ? dailyGoal() : d.goal;
     total += d.words;
-    const ok = d.bloomed || d.words >= g;
+    const ok = d.bloomed || (g !== undefined && d.words >= g);
     if (ok) reached++;
     const label = dayLabel(k);
-    const nums = `${d.words} / ${g}`;
-    const pad = Math.max(1, Math.min(w, 34) - label.length - nums.length - 2);
+    const nums = g !== undefined ? `${d.words} / ${g}` : `${d.words}`;
+    const pad = Math.max(1, Math.min(w, 34) - [...label].length - nums.length - 2);
     const text = `${label}${" ".repeat(pad)}${nums}${ok ? "  ✓" : ""}`;
     rows.push({
       text: text + "\n",
@@ -782,7 +910,12 @@ function historySpec(w: number): Spec {
   rows.push(line(t("history.total", { words: String(total) }), DIM));
   rows.push(line(t("history.reached", { reached: String(reached), days: String(days.length) }), DIM));
   rows.push(line(""));
-  return col([raw("history", rows), row([button("back", t("btn.back"), "primary")])]);
+  return rows;
+}
+
+function historySpec(w: number): Spec {
+  if (!historyCache) historyCache = historyRows(w);
+  return col([raw("history", historyCache), row([button("back", t("btn.back"), "primary")])]);
 }
 
 function refresh(): void {
@@ -791,6 +924,7 @@ function refresh(): void {
   if (!panelOpen) return;
   if (activeFile === null) return;
   const v = viewOf(activeFile);
+  if (!v) return;
   const title = t("panel.title", { name: v.name });
   const spec = buildSpec(v);
   const json = JSON.stringify(spec);
@@ -799,6 +933,7 @@ function refresh(): void {
     // section in place.
     editor.mountSidebarSection(PANEL_ID, spec, title, panelRows(), { closable: true, startBlurred: true, scope: "editor" });
     panelTitle = title;
+    alignedFor = ""; // a remount starts with no focus: put the band back
   } else if (json !== lastSpec) {
     editor.updateFloatingWidget(PANEL_ID, spec);
   }
@@ -824,6 +959,8 @@ function openPanel(): void {
   panelTitle = "";
   lastSpec = "";
   alignedFor = "";
+  colsCache = null;
+  historyCache = null;
   refresh();
   // An explicit open: make sure the sidebar is showing it.
   editor.floatingPanelControl(PANEL_ID, "reveal", 0);
@@ -865,6 +1002,7 @@ function tick(): void {
     return;
   }
   const v = viewOf(activeFile);
+  if (!v) return;
   const w = sidebarCols();
   const h = treeHeight();
   if (petalFrames > 0 && counted(v.s)) {
@@ -902,23 +1040,24 @@ function tick(): void {
 function choose(bufferId: number, mode: Mode | null, goal?: number, fromPanel = false): void {
   checkDay();
   const v = viewOf(bufferId);
+  if (!v) return;
+  const beforeDaily = dailyFrac();
   if (mode === null) {
     settings.set(v.key, null);
   } else {
-    const prev = v.s;
-    settings.set(v.key, { mode, goal: goal ?? prev?.goal ?? dailyGoal(), name: v.name });
+    settings.set(v.key, { mode, goal: goal ?? v.s?.goal ?? dailyGoal() });
   }
   saveSetting(v.key);
   let credited = 0;
   if (mode === "daily" || mode === "file") {
     // Words typed before you chose count now.
     credited = v.fd.pending;
+    v.fd.pending = 0;
     if (credited > 0) {
       day.words += credited;
-      v.fd.pending = 0;
       dayDirty = true;
-      dirtyFiles.add(v.key);
     }
+    dirtyFiles.add(v.key);
   }
   if (!fromPanel) rev++;
   flush();
@@ -930,10 +1069,11 @@ function choose(bufferId: number, mode: Mode | null, goal?: number, fromPanel = 
         : mode === "off"
           ? t("status.mode_off", { name: v.name })
           : t("status.mode_unset", { name: v.name });
-  editor.setStatus(credited > 0 ? `${msg} ${t("status.credited", { n: String(credited) })}` : msg);
-  checkGoals(bufferId, -1, -1);
-  badge(bufferId);
+  const extra = credited === 1 ? t("status.credited_one") : credited > 1 ? t("status.credited", { n: String(credited) }) : "";
+  editor.setStatus(extra ? `${msg} ${extra}` : msg);
+  checkGoals(bufferId, beforeDaily, -1);
   refresh();
+  badge(bufferId);
 }
 
 function currentBuffer(): number | null {
@@ -942,22 +1082,27 @@ function currentBuffer(): number | null {
   return activeFile;
 }
 
+function parseGoal(answer: string): number | null {
+  const n = parseInt(answer.trim(), 10);
+  if (!validGoal(n)) {
+    editor.setStatus(t("status.bad_goal", { min: String(GOAL_MIN), max: String(GOAL_MAX) }));
+    return null;
+  }
+  return n;
+}
+
 async function chooseFileGoal(): Promise<void> {
   const id = currentBuffer();
-  if (id === null) {
+  const v = id !== null ? viewOf(id) : null;
+  if (id === null || !v) {
     editor.setStatus(t("status.no_file"));
     return;
   }
-  const v = viewOf(id);
   const start = v.s?.mode === "file" ? v.s.goal : dailyGoal();
   const answer = await editor.prompt(t("prompt.file_goal", { name: v.name }), String(start));
   if (answer === null) return;
-  const n = parseInt(answer.trim(), 10);
-  if (!Number.isFinite(n) || n < 1 || n > 100000) {
-    editor.setStatus(t("status.bad_goal"));
-    return;
-  }
-  choose(id, "file", n);
+  const n = parseGoal(answer);
+  if (n !== null) choose(id, "file", n);
 }
 
 function chooseCommand(mode: Mode): void {
@@ -970,20 +1115,17 @@ function chooseCommand(mode: Mode): void {
 }
 
 async function setDailyGoal(): Promise<void> {
-  const v = await editor.prompt(t("prompt.goal"), String(dailyGoal()));
-  if (v === null) return;
-  const n = parseInt(v.trim(), 10);
-  if (!Number.isFinite(n) || n < 1 || n > 100000) {
-    editor.setStatus(t("status.bad_goal"));
-    return;
-  }
+  const answer = await editor.prompt(t("prompt.goal"), String(dailyGoal()));
+  if (answer === null) return;
+  const n = parseGoal(answer);
+  if (n === null) return;
   applyDailyGoal(n);
   rev++;
   refresh();
 }
 
 function applyDailyGoal(n: number): void {
-  editor.stateSet(NS, "goal", String(n));
+  storeDailyGoal(n);
   if (day.words < n && day.bloomed) {
     // raising the goal un-blooms today's tree until you get there again
     day.bloomed = false;
@@ -991,11 +1133,13 @@ function applyDailyGoal(n: number): void {
   dayDirty = true;
   flush();
   editor.setStatus(t("status.goal", { n: String(n), pct: String(Math.floor(dailyFrac() * 100)) }));
+  // Lowering it below today's words reaches it now.
+  if (activeFile !== null) checkGoals(activeFile, -1, -1);
 }
 
 function applyFileGoal(bufferId: number, n: number): void {
   const v = viewOf(bufferId);
-  if (!v.s) return;
+  if (!v || !v.s) return;
   v.s.goal = n;
   if (v.fd.words < n && v.fd.bloomed) {
     v.fd.bloomed = false;
@@ -1004,6 +1148,7 @@ function applyFileGoal(bufferId: number, n: number): void {
   saveSetting(v.key);
   flush();
   editor.setStatus(t("status.file_goal", { name: v.name, n: String(n) }));
+  checkGoals(bufferId, -1, -1);
 }
 
 // --------------------------------------------------------------------------
@@ -1017,46 +1162,51 @@ function looksTyped(text: string): boolean {
   return PAIRS.has(text);
 }
 
-/** Announce goals reached and quarter milestones. */
+/** Announce goals reached and quarter milestones (a negative "before"
+ *  skips the milestone check). Both goals are checked: one word can reach
+ *  the daily goal and a file goal at once. */
 function checkGoals(bufferId: number, beforeDaily: number, beforeFile: number): void {
   const v = viewOf(bufferId);
-  if (!counted(v.s)) return;
+  if (!v || !counted(v.s)) return;
+  const messages: string[] = [];
+  let bloomed = false;
   if (!day.bloomed && day.words >= dailyGoal()) {
     day.bloomed = true;
     dayDirty = true;
+    messages.push(t("status.bloom_daily", { n: String(dailyGoal()) }));
+    if (v.s?.mode === "daily") bloomed = true;
+  }
+  if (v.s?.mode === "file" && !v.fd.bloomed && v.fd.words >= v.s.goal) {
+    v.fd.bloomed = true;
+    dirtyFiles.add(v.key);
+    messages.push(t("status.bloom_file", { name: v.name, n: String(v.s.goal) }));
+    bloomed = true;
+  }
+  if (messages.length > 0) {
     flush();
-    editor.setStatus(t("status.bloom_daily", { n: String(dailyGoal()) }));
-    if (v.s?.mode === "daily") shed(90);
+    editor.setStatus(messages.join("  "));
+    if (bloomed) shed(90);
     return;
   }
-  if (v.s?.mode === "file") {
-    const g = v.s.goal;
-    if (!v.fd.bloomed && v.fd.words >= g) {
-      v.fd.bloomed = true;
-      dirtyFiles.add(v.key);
-      flush();
-      editor.setStatus(t("status.bloom_file", { name: v.name, n: String(g) }));
-      shed(90);
-      return;
-    }
-    const after = fileFrac(v);
-    if (beforeFile >= 0 && Math.floor(after * 4) > Math.floor(beforeFile * 4) && after < 1) {
-      editor.setStatus(t("status.milestone_file", { pct: String(Math.floor(after * 100)) }));
-    }
-  } else {
-    const after = dailyFrac();
-    if (beforeDaily >= 0 && Math.floor(after * 4) > Math.floor(beforeDaily * 4) && after < 1) {
-      editor.setStatus(t("status.milestone_daily", { pct: String(Math.floor(after * 100)) }));
-    }
+  const isFile = v.s?.mode === "file";
+  const before = isFile ? beforeFile : beforeDaily;
+  const after = isFile ? fileFrac(v) : dailyFrac();
+  if (before >= 0 && Math.floor(after * 4) > Math.floor(before * 4) && after < 1) {
+    const key = isFile ? "status.milestone_file" : "status.milestone_daily";
+    editor.setStatus(t(key, { pct: String(Math.floor(after * 100)) }));
   }
 }
+
+/** Words typed in a file that isn't counted before Bonsai mentions it: a
+ *  quick fix in a code file shouldn't earn a reminder. */
+const NUDGE_WORDS = 20;
 
 function onInsert(d: { buffer_id: number; text: string }): void {
   if (!d || !looksTyped(d.text) || isVirtual(d.buffer_id)) return;
   checkDay();
   const id = d.buffer_id;
   const v = viewOf(id);
-  if (v.s?.mode === "off") return;
+  if (!v || v.s?.mode === "off") return;
   const letter = /[\p{L}\p{N}'’-]/u.test(d.text[0]);
   const was = lastWasLetter.get(id) ?? false;
   lastWasLetter.set(id, letter);
@@ -1068,19 +1218,21 @@ function onInsert(d: { buffer_id: number; text: string }): void {
     const beforeDaily = dailyFrac();
     const beforeFile = fileFrac(v);
     v.fd.words++;
-    dirtyFiles.add(v.key);
     if (counted(v.s)) {
+      dirtyFiles.add(v.key);
       day.words++;
       dayDirty = true;
       checkGoals(id, beforeDaily, beforeFile);
+      saveSoon();
     } else {
+      // Held in memory until you choose (nothing is written for a file
+      // you haven't chosen to count).
       v.fd.pending++;
-      if (!nudged.has(v.key)) {
+      if (v.fd.pending >= NUDGE_WORDS && !nudged.has(v.key)) {
         nudged.add(v.key);
         editor.setStatus(t("status.nudge", { name: v.name }));
       }
     }
-    saveSoon();
   }
   if (id === activeFile) refresh();
   else badge(id);
@@ -1090,28 +1242,51 @@ function onInsert(d: { buffer_id: number; text: string }): void {
 // Status bar
 // --------------------------------------------------------------------------
 
+function badgeOn(): boolean {
+  return cfg().status_bar_badge !== false;
+}
+
 function badge(bufferId: number): void {
-  if (cfg().status_bar_badge === false || isVirtual(bufferId)) return;
-  const v = viewOf(bufferId);
+  if (isVirtual(bufferId)) return;
   let text = "";
-  if (!v.s) text = t("badge.unset");
-  else if (v.s.mode === "daily") text = t("badge.daily", { pct: String(Math.floor(fracFor(v) * 100)) });
-  else if (v.s.mode === "file") text = t("badge.file", { pct: String(Math.floor(fracFor(v) * 100)) });
+  const v = badgeOn() ? viewOf(bufferId) : null;
+  if (v) {
+    if (!v.s) text = t("badge.unset");
+    else if (v.s.mode === "daily") text = t("badge.daily", { pct: String(Math.floor(fracFor(v) * 100)) });
+    else if (v.s.mode === "file") text = t("badge.file", { pct: String(Math.floor(fracFor(v) * 100)) });
+  }
   editor.setStatusBarValue(bufferId, STATUS_TOKEN, text);
 }
 
 editor.registerStatusBarElement(STATUS_TOKEN, t("statusbar.label"));
+
+/** Add the badge to the status bar, or take it out again when the setting
+ *  is off. Written to the runtime layer, not config.json. */
 function placeBadge(): void {
-  pickActive();
-  if (cfg().status_bar_badge !== false) {
-    const token = `{${editor.pluginName()}:${STATUS_TOKEN}}`;
-    const sb = editor.getConfig().editor?.status_bar ?? {};
-    const placed = [...(sb.left ?? []), ...(sb.right ?? [])].includes(token);
-    // Joined at runtime: `fresh --cmd script check` reads a literal
-    // "editor" + "." + name as an editor API call.
-    const rightPath = ["editor", "status_bar", "right"].join(".");
-    if (!placed) editor.setSetting(rightPath, [token, ...(sb.right ?? [])]);
+  const token = `{${editor.pluginName()}:${STATUS_TOKEN}}`;
+  const sb = editor.getConfig().editor?.status_bar ?? {};
+  const right = sb.right ?? [];
+  // Joined at runtime: `fresh --cmd script check` reads a literal
+  // "editor" + "." + name as an editor API call.
+  const rightPath = ["editor", "status_bar", "right"].join(".");
+  const placed = [...(sb.left ?? []), ...right].includes(token);
+  if (badgeOn() && !placed) editor.setSetting(rightPath, [token, ...right]);
+  if (!badgeOn() && right.includes(token)) editor.setSetting(rightPath, right.filter((x) => x !== token));
+}
+
+function onConfigChanged(): void {
+  // A changed `daily_goal` setting wins over a goal set from the panel.
+  const g = cfg().daily_goal;
+  if (g !== lastCfgGoal) {
+    lastCfgGoal = g;
+    editor.stateDelete(NS, "goal"); // the setting wins over a goal set in the panel
+    goalCache = null;
+    rev++; // the goal field shows the new value
   }
+  colsCache = null;
+  lastSpec = "";
+  placeBadge();
+  if (panelOpen) editor.floatingPanelControl(PANEL_ID, "sidebar_rows", panelRows());
   refresh();
 }
 
@@ -1160,6 +1335,7 @@ registerHandler("bonsai_reset", () => {
 registerHandler("bonsai_daily_goal", setDailyGoal);
 registerHandler("bonsai_history", () => {
   showHistory = true;
+  historyCache = null;
   if (panelOpen) refresh();
   else openPanel();
 });
@@ -1169,11 +1345,17 @@ registerHandler("bonsai_save", () => {
   saveTimer = null;
   flush();
 });
-registerHandler("bonsai_ready", placeBadge);
+registerHandler("bonsai_ready", () => {
+  pickActive();
+  placeBadge();
+  refresh();
+});
+registerHandler("bonsai_config_changed", onConfigChanged);
 
 editor.on("after_insert", onInsert);
 editor.on("buffer_activated", (d) => {
   if (!d || isVirtual(d.buffer_id)) return;
+  bufferPath(d.buffer_id); // remember its path while it is in view
   if (activeFile !== d.buffer_id) {
     activeFile = d.buffer_id;
     petals = [];
@@ -1182,16 +1364,19 @@ editor.on("buffer_activated", (d) => {
   refresh();
 });
 editor.on("after_file_save", (d) => {
-  if (d && d.buffer_id === activeFile) {
-    panelTitle = "";
-    refresh();
-  }
+  if (!d) return;
+  bufferPath(d.buffer_id); // a first save or Save As moves its choice
+  flush();
+  // A new name changes the section's title, which refresh() remounts for.
+  if (d.buffer_id === activeFile) refresh();
 });
 editor.on("buffer_closed", (d) => {
   if (!d) return;
+  flush();
   lastWasLetter.delete(d.buffer_id);
   charsInWord.delete(d.buffer_id);
   virtualBuffers.delete(d.buffer_id);
+  pathCache.delete(d.buffer_id);
   if (d.buffer_id === activeFile) {
     activeFile = null;
     pickActive();
@@ -1199,7 +1384,9 @@ editor.on("buffer_closed", (d) => {
   }
 });
 editor.on("resize", () => {
+  colsCache = null;
   lastSpec = "";
+  if (panelOpen) editor.floatingPanelControl(PANEL_ID, "sidebar_rows", panelRows());
   refresh();
 });
 editor.on("widget_event", (e) => {
@@ -1220,6 +1407,7 @@ editor.on("widget_event", (e) => {
       choose(id, k.slice(7) as Mode, undefined, true);
     } else if (k === "history") {
       showHistory = true;
+      historyCache = null;
       refresh();
     } else if (k === "back") {
       showHistory = false;
@@ -1227,18 +1415,16 @@ editor.on("widget_event", (e) => {
     }
     return;
   }
-  if (e.event_type === "change") {
-    if (k.startsWith("goal-daily") && typeof p.value === "number") {
-      applyDailyGoal(Math.round(p.value));
-      refresh();
-    } else if (k.startsWith("goal-file") && typeof p.value === "number") {
-      applyFileGoal(id, Math.round(p.value));
-      refresh();
-    }
+  if (e.event_type === "change" && typeof p.value === "number") {
+    const n = Math.round(p.value);
+    if (!validGoal(n)) return;
+    if (k.startsWith("goal-daily")) applyDailyGoal(n);
+    else if (k.startsWith("goal-file")) applyFileGoal(id, n);
+    refresh();
   }
 });
 editor.on("ready", "bonsai_ready");
-editor.on("config_changed", "bonsai_ready");
+editor.on("config_changed", "bonsai_config_changed");
 
 editor.registerCommand("%cmd.toggle", "%cmd.toggle_desc", "bonsai_toggle");
 editor.registerCommand("%cmd.focus", "%cmd.focus_desc", "bonsai_focus");
@@ -1250,6 +1436,11 @@ editor.registerCommand("%cmd.daily_goal", "%cmd.daily_goal_desc", "bonsai_daily_
 editor.registerCommand("%cmd.history", "%cmd.history_desc", "bonsai_history");
 editor.registerCommand("%cmd.new_shape", "%cmd.new_shape_desc", "bonsai_new_shape");
 
-if ((editor.getConfig().editor?.status_bar?.right ?? []).length > 0) placeBadge();
+// Installed mid-session ("ready" already fired): set up now.
+if ((editor.getConfig().editor?.status_bar?.right ?? []).length > 0) {
+  pickActive();
+  placeBadge();
+  refresh();
+}
 
 editor.debug("Bonsai plugin loaded");

@@ -23,7 +23,7 @@
     "panel.untitled": "untitled",
     "panel.words": "%{n} / %{goal} words",
     "panel.daily_line": "Daily goal: %{n} / %{goal}",
-    "panel.pending": "%{n} words typed in this file today.",
+    "panel.pending": "%{n} words typed in this file so far.",
     "panel.unset_msg": "Words you type here aren't counted.",
     "panel.choose": "Count this file toward:",
     "panel.off_msg": "Typing here is never counted.",
@@ -39,7 +39,7 @@
     "hint.next": "next",
     "hint.select": "select",
     "hint.goal": "goal",
-    "history.title": "History (words typed by hand)",
+    "history.title": "History",
     "history.total": "Total: %{words} words",
     "badge.unset": "Not counted",
     "badge.daily": "Daily %{pct}%",
@@ -53,7 +53,7 @@
     "status.mode_file": "Bonsai: %{name} now has its own goal of %{goal} words a day.",
     "status.mode_off": "Bonsai: %{name} won't be counted.",
     "status.mode_unset": "Bonsai: %{name} is not counted (choice forgotten).",
-    "status.credited": "%{n} words typed earlier today were added.",
+    "status.credited": "%{n} words typed earlier were added.",
     "status.milestone_daily": "Bonsai: daily goal %{pct}% done",
     "status.milestone_file": "Bonsai: file goal %{pct}% done",
     "status.bloom_daily": "Bonsai: 🌸 daily goal reached! %{n} words by hand today.",
@@ -61,7 +61,12 @@
     "status.new_shape": "Bonsai: new shape, same progress",
     "status.goal": "Bonsai: daily goal set to %{n} words (%{pct}% done)",
     "status.file_goal": "Bonsai: goal for %{name} set to %{n} words a day",
-    "status.bad_goal": "Bonsai: the goal must be a whole number of words, 1–100000",
-    "history.reached": "Goal reached: %{reached} of %{days} days"
+    "status.bad_goal": "Bonsai: the goal must be a whole number of words, %{min}–%{max}",
+    "history.reached": "Goal reached: %{reached} of %{days} days",
+    "panel.pending_one": "1 word typed in this file so far.",
+    "status.credited_one": "1 word typed earlier was added.",
+    "date.weekdays": "Sun,Mon,Tue,Wed,Thu,Fri,Sat",
+    "date.months": "Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec",
+    "history.subtitle": "Words typed by hand per day"
   }
 }
